@@ -273,10 +273,16 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       if (job.platform === 'youtube') {
         videoStoragePath = path;
       } else {
-        const { data: signedData } = await supabase.storage
+        const { data: signedData, error: signedErr } = await supabase.storage
           .from('generated-posters')
           .createSignedUrl(path, 600);
-        imageUrl = signedData?.signedUrl;
+        if (signedErr || !signedData?.signedUrl) {
+          setStatusMessage(
+            `Could not generate signed media URL: ${signedErr?.message ?? 'Unknown storage error'}`,
+          );
+          return;
+        }
+        imageUrl = signedData.signedUrl;
       }
     }
 
@@ -616,13 +622,13 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                           >
                             <Download className="w-3 h-3" /> Package
                           </button>
-                          {job.status === 'approved' && (
+                          {(job.status === 'approved' || job.status === 'failed') && (
                             <button
                               type="button"
                               onClick={() => setConfirmJob(job)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer"
                             >
-                              <Send className="w-3 h-3" /> Publish
+                              <Send className="w-3 h-3" /> {job.status === 'failed' ? 'Retry' : 'Publish'}
                             </button>
                           )}
                           <button
@@ -668,7 +674,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                 {confirmJob.platform === 'youtube'
                   ? 'Attach Video File (MP4 / WebM from Video Studio) *'
                   : confirmJob.platform === 'instagram'
-                    ? 'Attach Poster Image (PNG / JPG from Poster Studio) *'
+                    ? 'Attach Poster Image (JPG/JPEG recommended by Instagram Graph API) *'
                     : 'Optional Poster Image (PNG / JPG)'}
               </label>
               <input

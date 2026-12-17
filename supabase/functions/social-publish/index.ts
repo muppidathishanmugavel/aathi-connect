@@ -94,21 +94,25 @@ Deno.serve(async (req) => {
     const ytRefreshToken = (Deno.env.get('YOUTUBE_REFRESH_TOKEN') ?? '').trim();
 
     if (body.action === 'oauth_status') {
+      const hasRealMetaToken =
+        Boolean(metaPageToken) && !metaPageToken.startsWith('YOUR_') && metaPageToken.length > 25;
+      const hasRealPageId = /^\d+$/.test(metaPageId);
+      const hasRealIgId = /^\d+$/.test(igUserId);
       return new Response(
         JSON.stringify({
           instagram: {
-            configured: Boolean(metaPageToken && igUserId),
+            configured: Boolean(hasRealMetaToken && hasRealIgId),
             note:
-              metaPageToken && igUserId
+              hasRealMetaToken && hasRealIgId
                 ? 'Server-side Meta Graph credentials configured'
-                : 'Missing META_PAGE_ACCESS_TOKEN / IG_USER_ID in Supabase Secrets (requires Meta App Review).',
+                : 'Set a real numeric IG_USER_ID and real META_PAGE_ACCESS_TOKEN in Supabase Secrets.',
           },
           facebook: {
-            configured: Boolean(metaPageToken && metaPageId),
+            configured: Boolean(hasRealMetaToken && hasRealPageId),
             note:
-              metaPageToken && metaPageId
+              hasRealMetaToken && hasRealPageId
                 ? 'Server-side Facebook Page credentials configured'
-                : 'Missing META_PAGE_ACCESS_TOKEN / META_PAGE_ID in Supabase Secrets (requires Meta App Review).',
+                : 'Set a real numeric META_PAGE_ID and real META_PAGE_ACCESS_TOKEN in Supabase Secrets.',
           },
           youtube: {
             configured: Boolean(ytClientId && ytClientSecret && ytRefreshToken),
@@ -124,12 +128,12 @@ Deno.serve(async (req) => {
 
     if (body.action === 'publish') {
       if (body.platform === 'facebook') {
-        if (!metaPageToken || !metaPageId) {
+        if (!metaPageToken || metaPageToken.startsWith('YOUR_') || !/^\d+$/.test(metaPageId)) {
           return new Response(
             JSON.stringify({
               error: 'OAUTH_NOT_CONFIGURED',
               message:
-                'Facebook Page secrets (META_PAGE_ACCESS_TOKEN, META_PAGE_ID) are not set in Supabase Secrets.',
+                'Facebook Page secrets still have placeholders or are missing. Set real numeric META_PAGE_ID and EAAP... META_PAGE_ACCESS_TOKEN in Supabase Secrets.',
             }),
             { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
@@ -167,12 +171,12 @@ Deno.serve(async (req) => {
       }
 
       if (body.platform === 'instagram') {
-        if (!metaPageToken || !igUserId) {
+        if (!metaPageToken || metaPageToken.startsWith('YOUR_') || !/^\d+$/.test(igUserId)) {
           return new Response(
             JSON.stringify({
               error: 'OAUTH_NOT_CONFIGURED',
               message:
-                'Instagram secrets (META_PAGE_ACCESS_TOKEN, IG_USER_ID) are not set in Supabase Secrets.',
+                'Instagram secrets still have placeholders or are missing. Set a real numeric IG_USER_ID (e.g. 178414...) and real EAAP... META_PAGE_ACCESS_TOKEN in Supabase Secrets.',
             }),
             { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
