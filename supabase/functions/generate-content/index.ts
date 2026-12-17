@@ -1,7 +1,6 @@
 // Supabase Edge Function: Modular Gemini AI Content & 23-Language Translation Adapter
 // Secrets live strictly in Supabase Edge Function env vars (never in frontend VITE_*).
-// Deploy: supabase functions deploy generate-content
-// Set secret: supabase secrets set GEMINI_API_KEY=your_key_here
+// Deploy: npx.cmd supabase functions deploy generate-content --project-ref gghyiyndpjqeuidbparp
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -46,6 +45,16 @@ interface GenerateRequest {
   locationLabel?: string;
 }
 
+function parseJsonSafe(rawText: string): Record<string, unknown> {
+  const cleaned = rawText
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  return JSON.parse(cleaned) as Record<string, unknown>;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -68,26 +77,38 @@ Deno.serve(async (req) => {
 
     const { data: userData, error: userError } = await supabase.auth.getUser();
     if (userError || !userData?.user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({
+          error: 'UNAUTHORIZED',
+          message: userError?.message ?? 'Invalid or expired user session. Please sign out and sign in again.',
+        }),
+        {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
     }
 
-    const { data: profile } = await supabase
+    const { data: profile, error: profError } = await supabase
       .from('profiles')
       .select('role, is_active')
       .eq('id', userData.user.id)
       .single();
 
-    if (!profile || profile.role !== 'admin' || !profile.is_active) {
-      return new Response(JSON.stringify({ error: 'Admin role required' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    if (profError || !profile || profile.role !== 'admin' || !profile.is_active) {
+      return new Response(
+        JSON.stringify({
+          error: 'ADMIN_ROLE_REQUIRED',
+          message: 'Active admin profile required to call AI generation.',
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
     }
 
-    const geminiKey = Deno.env.get('GEMINI_API_KEY');
+    const geminiKey = (Deno.env.get('GEMINI_API_KEY') ?? '').trim();
     if (!geminiKey) {
       return new Response(
         JSON.stringify({
@@ -107,7 +128,16 @@ Deno.serve(async (req) => {
     const mode = body.mode ?? 'generate';
     const writingStyle = body.writingStyle ?? 'professional';
     const locationLabel = body.locationLabel ?? 'India';
-    const modelName = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.0-flash';
+
+    const configuredModel = (Deno.env.get('GEMINI_MODEL') ?? '').trim();
+    const candidateModels = Array.from(
+      new Set([
+        ...(configuredModel ? [configuredModel] : []),
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+      ]),
+    );
 
     const sharedRules = `STRICT FACTUAL & MULTILINGUAL RULES:
 1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. If missing, state clearly to verify on the official notification.
@@ -125,43 +155,68 @@ short_headline, detailed_post, instagram_caption, facebook_description, youtube_
         ? `${sharedRules}\n\nTASK: Translate and naturally localize the following verified source content from "${body.sourceLanguage ?? 'en'}" into "${targetMeta.name}" while preserving every factual detail, URL, phone number, and date.\n\nOpportunity Reference:\n${JSON.stringify(body.opportunity, null, 2)}\n\nSource Content JSON:\n${JSON.stringify(body.sourceContent, null, 2)}`
         : `${sharedRules}\n\nTASK: Convert the following verified opportunity record into platform-ready content in "${targetMeta.name}".\n\nOpportunity JSON:\n${JSON.stringify(body.opportunity, null, 2)}`;
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiKey}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: promptText }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.25,
-          },
-        }),
-      },
-    );
+    let lastStatus = 502;
+    let lastDetail = '';
+    let usedModel = candidateModels[0];
+    let resultJson: Record<string, unknown> | null = null;
 
-    if (!response.ok) {
-      const errText = await response.text();
+    for (const modelName of candidateModels) {
+      usedModel = modelName;
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: promptText }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.25,
+            },
+          }),
+        },
+      );
+
+      if (response.ok) {
+        resultJson = (await response.json()) as Record<string, unknown>;
+        break;
+      }
+
+      lastStatus = response.status;
+      lastDetail = await response.text();
+      // Only try next model on 404 (model unavailable); stop immediately on 401/403/429
+      if (response.status !== 404) {
+        break;
+      }
+    }
+
+    if (!resultJson) {
       return new Response(
         JSON.stringify({
-          error: response.status === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
-          status: response.status,
-          detail: errText,
+          error: lastStatus === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
+          upstreamStatus: lastStatus,
+          modelTried: usedModel,
+          message: `Gemini API HTTP ${lastStatus} (${usedModel}): ${lastDetail.slice(0, 300)}`,
         }),
         {
-          status: response.status === 429 ? 429 : 502,
+          status: lastStatus === 429 ? 429 : 502,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         },
       );
     }
 
-    const result = await response.json();
-    const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
-    const parsed = JSON.parse(rawText);
+    const candidates = resultJson.candidates as Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }> | undefined;
+    const rawText = candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+    const parsed = parseJsonSafe(rawText);
 
     return new Response(
       JSON.stringify({
-        provider: `gemini:${modelName}`,
+        provider: `gemini:${usedModel}`,
         targetLanguage: targetCode,
         data: parsed,
       }),
@@ -172,7 +227,10 @@ short_headline, detailed_post, instagram_caption, facebook_description, youtube_
     );
   } catch (err) {
     return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : 'Unknown error' }),
+      JSON.stringify({
+        error: 'EDGE_FUNCTION_EXCEPTION',
+        message: err instanceof Error ? err.message : 'Unknown error',
+      }),
       {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

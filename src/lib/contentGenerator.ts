@@ -403,6 +403,27 @@ function mapAiPayloadToVersion(
   };
 }
 
+async function extractEdgeErrorMessage(error: unknown): Promise<string> {
+  if (!error || typeof error !== 'object') return 'Unknown Edge Function error';
+  const errObj = error as { message?: string; context?: Response };
+  if (errObj.context && typeof errObj.context.text === 'function') {
+    try {
+      const raw = await errObj.context.clone().text();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { message?: string; error?: string };
+          return parsed.message || parsed.error || raw;
+        } catch {
+          return raw;
+        }
+      }
+    } catch {
+      // Fall through to errObj.message
+    }
+  }
+  return errObj.message || 'Unknown Edge Function error';
+}
+
 export async function generateContentWithFallback(
   opp: Opportunity,
   targetLang: LanguageCode,
@@ -428,10 +449,11 @@ export async function generateContentWithFallback(
         };
       }
       if (error) {
+        const detail = await extractEdgeErrorMessage(error);
         return {
           version: base,
           providerUsed: 'local_template',
-          note: `Gemini Edge Function note: ${error.message}. Built-in template used instead.`,
+          note: `Gemini Edge Function note: ${detail}. Built-in template used instead.`,
         };
       }
     } catch (err) {
@@ -500,10 +522,11 @@ export async function translateContentWithGemini(
       };
     }
 
+    const detail = error ? await extractEdgeErrorMessage(error) : 'Check GEMINI_API_KEY & function deploy';
     return {
       version: base,
       usedAi: false,
-      note: `Gemini Edge Function returned an error (${error?.message ?? 'Check GEMINI_API_KEY & function deploy'}). Created editable draft instead.`,
+      note: `Gemini Edge Function returned an error (${detail}). Created editable draft instead.`,
     };
   } catch (err) {
     return {
