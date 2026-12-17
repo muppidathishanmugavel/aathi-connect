@@ -1,0 +1,760 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  FileUp,
+  Info,
+  Search,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
+import { ALL_LANGUAGES } from '../data/indianLanguages';
+import { INDIAN_STATES, getLocationRecommendation } from '../data/indianStates';
+import { CATEGORY_LABELS, WRITING_STYLE_LABELS } from '../data/uiStrings';
+import {
+  detectMissingOpportunityFields,
+  extractFactualHintsFromText,
+  processUploadedDocument,
+} from '../lib/documentExtractor';
+import type {
+  Opportunity,
+  OpportunityCategory,
+  SourceDocument,
+  UILanguage,
+  WritingStyle,
+} from '../types/studio';
+
+interface OpportunityFormViewProps {
+  uiLang: UILanguage;
+  initialOpportunity?: Opportunity;
+  isOnline: boolean;
+  canUseEdgeAi: boolean;
+  onSaveDraft: (opp: Opportunity) => Promise<void>;
+  onGenerateContent: (opp: Opportunity, useEdgeAi: boolean) => Promise<void>;
+}
+
+function createEmptyOpportunity(): Opportunity {
+  const now = new Date().toISOString();
+  return {
+    id: crypto.randomUUID(),
+    title: '',
+    category: 'government_scheme',
+    organisationName: '',
+    sourceUrl: '',
+    applicationUrl: '',
+    description: '',
+    eligibility: '',
+    ageLimit: '',
+    qualification: '',
+    locationScope: 'state',
+    selectedStateCode: 'IN-TN',
+    locationDetails: '',
+    importantDates: '',
+    applicationDeadline: '',
+    contactPerson: '',
+    contactMobile: '',
+    contactEmail: '',
+    fees: '',
+    benefits: '',
+    requiredDocuments: '',
+    additionalNotes: '',
+    sourceLanguage: 'en',
+    writingStyle: 'professional',
+    targetLanguages: ['en', 'ta'],
+    documents: [],
+    missingFields: [],
+    verifiedFactsConfirmed: false,
+    workflowStatus: 'draft',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
+  uiLang,
+  initialOpportunity,
+  isOnline,
+  canUseEdgeAi,
+  onSaveDraft,
+  onGenerateContent,
+}) => {
+  const [form, setForm] = useState<Opportunity>(initialOpportunity ?? createEmptyOpportunity());
+  const [langSearch, setLangSearch] = useState('');
+  const [useEdgeAi, setUseEdgeAi] = useState(false);
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [hintNotice, setHintNotice] = useState<string | null>(null);
+
+  const missingFields = useMemo(() => detectMissingOpportunityFields(form), [form]);
+  const locationAdvice = useMemo(
+    () => getLocationRecommendation(form.selectedStateCode),
+    [form.selectedStateCode],
+  );
+  const currentState = useMemo(
+    () => INDIAN_STATES.find((s) => s.code === form.selectedStateCode),
+    [form.selectedStateCode],
+  );
+
+  const filteredLanguages = useMemo(() => {
+    const q = langSearch.trim().toLowerCase();
+    if (!q) return ALL_LANGUAGES;
+    return ALL_LANGUAGES.filter(
+      (l) =>
+        l.nameEn.toLowerCase().includes(q) ||
+        l.nameNative.toLowerCase().includes(q) ||
+        l.code.toLowerCase().includes(q),
+    );
+  }, [langSearch]);
+
+  function updateField<K extends keyof Opportunity>(key: K, value: Opportunity[K]) {
+    setForm((prev) => ({
+      ...prev,
+      [key]: value,
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  function toggleTargetLang(code: 'en' | 'ta') {
+    setForm((prev) => {
+      const exists = prev.targetLanguages.includes(code);
+      const next = exists
+        ? prev.targetLanguages.filter((l) => l !== code)
+        : [...prev.targetLanguages, code];
+      return {
+        ...prev,
+        targetLanguages: next.length > 0 ? next : [code],
+      };
+    });
+  }
+
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setError(null);
+    setBusyMessage('Extracting text from uploaded documents…');
+    try {
+      const processed: SourceDocument[] = [];
+      for (const file of Array.from(files)) {
+        const doc = await processUploadedDocument(file);
+        processed.push(doc);
+      }
+      setForm((prev) => ({
+        ...prev,
+        documents: [...prev.documents, ...processed],
+        updatedAt: new Date().toISOString(),
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'File upload failed');
+    } finally {
+      setBusyMessage(null);
+      e.target.value = '';
+    }
+  }
+
+  function applyExtractedHints(doc: SourceDocument) {
+    if (!doc.extractedText.trim()) return;
+    const hints = extractFactualHintsFromText(doc.extractedText);
+    setForm((prev) => ({
+      ...prev,
+      description: prev.description.trim()
+        ? `${prev.description.trim()}\n\n[Extracted from ${doc.fileName}]\n${doc.extractedText.slice(0, 1500)}`
+        : doc.extractedText.slice(0, 2000),
+      sourceUrl: prev.sourceUrl || hints.urls[0] || '',
+      contactEmail: prev.contactEmail || hints.emails[0] || '',
+      contactMobile: prev.contactMobile || hints.phones[0] || '',
+      sourceLanguage: hints.detectedLanguage,
+    }));
+    setHintNotice(
+      `Imported extracted text from "${doc.fileName}" (${hints.urls.length} URL(s), ${hints.phones.length} phone(s), ${hints.emails.length} email(s) found). Please verify every detail.`,
+    );
+  }
+
+  function loadTestSample() {
+    const now = new Date().toISOString();
+    setForm({
+      ...createEmptyOpportunity(),
+      id: form.id,
+      title: 'Free Full-Stack Web & Cloud Skill Training for Graduates',
+      category: 'skill_development',
+      organisationName: 'Tamil Nadu Skill Development Corporation (Naan Mudhalvan)',
+      sourceUrl: 'https://www.tnskill.tn.gov.in/',
+      applicationUrl: 'https://www.tnskill.tn.gov.in/',
+      description:
+        'Free 12-week instructor-led training programme with placement assistance for final-year students and recent graduates across Tamil Nadu districts.',
+      eligibility: 'Final-year students or graduates from Arts, Science, or Engineering colleges in Tamil Nadu',
+      ageLimit: '18 to 26 years',
+      qualification: 'Any Degree / Final Year Student',
+      locationScope: 'state',
+      selectedStateCode: 'IN-TN',
+      locationDetails: 'Chennai, Coimbatore, Madurai, Tirunelveli',
+      importantDates: 'Batch starts next month; verification in district centres',
+      applicationDeadline: '2027-01-31',
+      contactPerson: 'District Skill Helpdesk',
+      contactMobile: '9840000000',
+      contactEmail: 'helpdesk@example.tn.gov.in',
+      fees: 'Free (Zero tuition fee)',
+      benefits: 'Free training, industry certificate, and interview readiness support',
+      requiredDocuments: 'Aadhaar ID, College Bonafide / Degree Certificate, Passport Photo',
+      additionalNotes: 'Sample record for testing — verify official portal dates before any real publishing.',
+      sourceLanguage: 'en',
+      writingStyle: 'youth_friendly',
+      targetLanguages: ['en', 'ta'],
+      createdAt: form.createdAt || now,
+      updatedAt: now,
+    });
+    setHintNotice('Loaded sample opportunity data into the form. Verify or edit any field before generating.');
+  }
+
+  async function handleSave() {
+    setError(null);
+    if (!form.title.trim()) {
+      setError('Please enter an Opportunity Title before saving.');
+      return;
+    }
+    setBusyMessage('Saving draft…');
+    try {
+      const toSave: Opportunity = {
+        ...form,
+        missingFields,
+        updatedAt: new Date().toISOString(),
+      };
+      await onSaveDraft(toSave);
+      setHintNotice('Draft saved safely.');
+    } finally {
+      setBusyMessage(null);
+    }
+  }
+
+  async function handleGenerate(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!form.title.trim() || !form.organisationName.trim() || !form.description.trim()) {
+      setError('Opportunity Title, Organisation Name, and Description are required before generating content.');
+      return;
+    }
+    setBusyMessage('Generating platform content in selected languages…');
+    try {
+      const prepared: Opportunity = {
+        ...form,
+        missingFields,
+        updatedAt: new Date().toISOString(),
+      };
+      await onGenerateContent(prepared, useEdgeAi);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Content generation failed');
+    } finally {
+      setBusyMessage(null);
+    }
+  }
+
+  return (
+    <form onSubmit={handleGenerate} className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+        <div>
+          <h2 className="text-lg font-bold text-slate-900">
+            {uiLang === 'ta' ? 'புதிய வாய்ப்பு தகவல் உள்ளீடு' : 'Manual Opportunity Input'}
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            No automatic web scraping. Paste verified text, upload official PDFs/images, and generate accurate posts.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={loadTestSample}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 shrink-0 cursor-pointer"
+        >
+          <Wand2 className="w-3.5 h-3.5" />
+          Load Sample Opportunity
+        </button>
+      </div>
+
+      {error && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 text-sm rounded-xl p-3.5 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {hintNotice && (
+        <div className="bg-teal-50 border border-teal-200 text-teal-900 text-xs rounded-xl p-3.5 flex items-start gap-2">
+          <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{hintNotice}</span>
+        </div>
+      )}
+
+      {/* Missing facts alert */}
+      {missingFields.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl p-4 text-xs space-y-1">
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 text-amber-700" />
+            Missing Fact Check ({missingFields.length} field{missingFields.length > 1 ? 's' : ''})
+          </p>
+          <p>
+            AI and templates will never invent missing facts. Please fill or verify:{' '}
+            <strong>{missingFields.join(' • ')}</strong>
+          </p>
+        </div>
+      )}
+
+      {/* Core Details */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <h3 className="font-bold text-slate-900 text-sm">1. Opportunity & Official Source Details</h3>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Opportunity Title *</label>
+            <input
+              type="text"
+              required
+              value={form.title}
+              onChange={(e) => updateField('title', e.target.value)}
+              placeholder="e.g., TNPSC Group IV Notification / AICTE Free Internship"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+            <select
+              value={form.category}
+              onChange={(e) => updateField('category', e.target.value as OpportunityCategory)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            >
+              {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl[uiLang]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Organisation Name *</label>
+            <input
+              type="text"
+              required
+              value={form.organisationName}
+              onChange={(e) => updateField('organisationName', e.target.value)}
+              placeholder="Official department, university, or NGO"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Original Source URL (Reference)</label>
+            <input
+              type="url"
+              value={form.sourceUrl}
+              onChange={(e) => updateField('sourceUrl', e.target.value)}
+              placeholder="https://official-portal.gov.in/notice"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Application URL</label>
+            <input
+              type="url"
+              value={form.applicationUrl}
+              onChange={(e) => updateField('applicationUrl', e.target.value)}
+              placeholder="https://apply.official-portal.gov.in"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Description / Verified Details *</label>
+            <textarea
+              required
+              rows={4}
+              value={form.description}
+              onChange={(e) => updateField('description', e.target.value)}
+              placeholder="Paste or type verified details from the official notification…"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Eligibility, Dates, Fees & Contact */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <h3 className="font-bold text-slate-900 text-sm">2. Eligibility, Dates, Benefits & Contact</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="md:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Eligibility</label>
+            <input
+              type="text"
+              value={form.eligibility}
+              onChange={(e) => updateField('eligibility', e.target.value)}
+              placeholder="Who can apply?"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Age Limit</label>
+            <input
+              type="text"
+              value={form.ageLimit}
+              onChange={(e) => updateField('ageLimit', e.target.value)}
+              placeholder="e.g., 18–30 years"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Qualification</label>
+            <input
+              type="text"
+              value={form.qualification}
+              onChange={(e) => updateField('qualification', e.target.value)}
+              placeholder="e.g., 10th / Diploma / Any Degree"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Application Deadline</label>
+            <input
+              type="date"
+              value={form.applicationDeadline}
+              onChange={(e) => updateField('applicationDeadline', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Fees (if any)</label>
+            <input
+              type="text"
+              value={form.fees}
+              onChange={(e) => updateField('fees', e.target.value)}
+              placeholder="e.g., Free / Rs. 150"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Important Dates</label>
+            <input
+              type="text"
+              value={form.importantDates}
+              onChange={(e) => updateField('importantDates', e.target.value)}
+              placeholder="Exam date, interview schedule, document verification window…"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Benefits / Stipend / Salary</label>
+            <input
+              type="text"
+              value={form.benefits}
+              onChange={(e) => updateField('benefits', e.target.value)}
+              placeholder="Scholarship amount, stipend, certificate, placement assistance…"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Required Documents</label>
+            <input
+              type="text"
+              value={form.requiredDocuments}
+              onChange={(e) => updateField('requiredDocuments', e.target.value)}
+              placeholder="Aadhaar, Marksheet, Income Certificate, Community Certificate…"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Person</label>
+            <input
+              type="text"
+              value={form.contactPerson}
+              onChange={(e) => updateField('contactPerson', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Mobile Number</label>
+            <input
+              type="tel"
+              value={form.contactMobile}
+              onChange={(e) => updateField('contactMobile', e.target.value)}
+              placeholder="+91 98XXXXXXXX"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Email</label>
+            <input
+              type="email"
+              value={form.contactEmail}
+              onChange={(e) => updateField('contactEmail', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Additional Notes</label>
+            <textarea
+              rows={2}
+              value={form.additionalNotes}
+              onChange={(e) => updateField('additionalNotes', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Document Upload & Text Extraction */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm">3. Supporting Documents (PDF, Images, Text)</h3>
+            <p className="text-xs text-slate-500">
+              Client-side PDF text extraction works even offline. Max 15 MB per file.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-semibold text-xs px-3.5 py-2 rounded-xl cursor-pointer">
+            <FileUp className="w-4 h-4" />
+            Upload PDF / Image / Doc
+            <input
+              type="file"
+              multiple
+              accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp"
+              onChange={handleFileUpload}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {form.documents.length > 0 && (
+          <div className="space-y-3">
+            {form.documents.map((doc) => (
+              <div key={doc.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{doc.fileName}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {(doc.fileSizeBytes / 1024).toFixed(1)} KB • Extraction: {doc.extractionStatus}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {doc.extractedText && (
+                      <button
+                        type="button"
+                        onClick={() => applyExtractedHints(doc)}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-teal-700 text-white hover:bg-teal-800 cursor-pointer"
+                      >
+                        Import Text & Hints
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField(
+                          'documents',
+                          form.documents.filter((d) => d.id !== doc.id),
+                        )
+                      }
+                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                      title="Remove file"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                {doc.previewDataUrl && (
+                  <img
+                    src={doc.previewDataUrl}
+                    alt={doc.fileName}
+                    className="max-h-36 rounded-lg border border-slate-200 object-contain bg-white"
+                  />
+                )}
+                {doc.extractedText && (
+                  <pre className="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2 max-h-28 overflow-y-auto whitespace-pre-wrap">
+                    {doc.extractedText.slice(0, 800)}
+                    {doc.extractedText.length > 800 ? '…' : ''}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Location & Language Targeting */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <h3 className="font-bold text-slate-900 text-sm">4. Location, Style & Language Targeting</h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Distribution Scope</label>
+            <select
+              value={form.locationScope}
+              onChange={(e) => {
+                const val = e.target.value as Opportunity['locationScope'];
+                updateField('locationScope', val);
+                if (val === 'all_india') updateField('selectedStateCode', 'ALL');
+              }}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+            >
+              <option value="all_india">All India</option>
+              <option value="state">Selected State / UT</option>
+              <option value="district">Selected District(s)</option>
+              <option value="city">Selected City / Local Area</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">State / Union Territory</label>
+            <select
+              value={form.selectedStateCode}
+              onChange={(e) => updateField('selectedStateCode', e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+            >
+              {INDIAN_STATES.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {uiLang === 'ta' ? `${s.nameTa} (${s.nameEn})` : s.nameEn}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">District / City / Local Area</label>
+            <input
+              type="text"
+              value={form.locationDetails}
+              onChange={(e) => updateField('locationDetails', e.target.value)}
+              placeholder={
+                currentState?.sampleDistricts.length
+                  ? `e.g., ${currentState.sampleDistricts.slice(0, 3).join(', ')}`
+                  : 'District, city, or local area'
+              }
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs text-sky-900">
+          <strong>Smart Location-Language Advice:</strong>{' '}
+          {uiLang === 'ta' ? locationAdvice.noteTa : locationAdvice.noteEn}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Writing Style</label>
+            <select
+              value={form.writingStyle}
+              onChange={(e) => updateField('writingStyle', e.target.value as WritingStyle)}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm bg-white"
+            >
+              {Object.entries(WRITING_STYLE_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl[uiLang]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Target Languages (Phase 1: English & Tamil)
+            </label>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {(['en', 'ta'] as const).map((code) => {
+                const active = form.targetLanguages.includes(code);
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => toggleTargetLang(code)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      active
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {code === 'en' ? 'English' : 'தமிழ் (Tamil)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Searchable 22 Scheduled Indian Languages Preview */}
+        <div className="border-t border-slate-100 pt-3 space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-slate-700">
+              All 22 Scheduled Indian Languages + English (Searchable Roadmap)
+            </p>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={langSearch}
+                onChange={(e) => setLangSearch(e.target.value)}
+                placeholder="Search Tamil, Hindi, Santali…"
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1">
+            {filteredLanguages.map((lang) => (
+              <span
+                key={lang.code}
+                className={`text-[11px] px-2.5 py-1 rounded-full border ${
+                  lang.phase1Supported
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                {lang.nameEn} ({lang.nameNative}){lang.phase1Supported ? ' ✓ Phase 1' : ' • Phase 2'}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Generation Mode & Submit */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={form.verifiedFactsConfirmed}
+              onChange={(e) => updateField('verifiedFactsConfirmed', e.target.checked)}
+              className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>I confirm all entered dates, links, and fees come from an official source.</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canUseEdgeAi || !isOnline}
+              checked={useEdgeAi}
+              onChange={(e) => setUseEdgeAi(e.target.checked)}
+              className="rounded border-slate-300 text-teal-700 focus:ring-teal-600 disabled:opacity-40"
+            />
+            <span>
+              Use Optional Server Edge AI (falls back to free local templates if offline or unconfigured)
+            </span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={Boolean(busyMessage)}
+            onClick={handleSave}
+            className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Save Draft
+          </button>
+          <button
+            type="submit"
+            disabled={Boolean(busyMessage)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold shadow cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="w-4 h-4" />
+            {busyMessage ? busyMessage : 'GENERATE CONTENT'}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+};

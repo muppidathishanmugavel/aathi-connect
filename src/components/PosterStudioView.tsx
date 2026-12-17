@@ -1,0 +1,622 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  ImagePlus,
+  Move,
+  Palette,
+  RefreshCw,
+  Save,
+} from 'lucide-react';
+import {
+  POSTER_FORMATS,
+  POSTER_STYLES,
+  createDefaultPosterProject,
+  exportPosterNodeToImage,
+} from '../lib/posterEngine';
+import type {
+  ContentVersion,
+  Opportunity,
+  PosterDesignStyle,
+  PosterElement,
+  PosterFormatKey,
+  PosterProject,
+  UILanguage,
+} from '../types/studio';
+
+interface PosterStudioViewProps {
+  uiLang: UILanguage;
+  opportunities: Opportunity[];
+  contentVersions: ContentVersion[];
+  posters: PosterProject[];
+  selectedOpportunityId?: string;
+  initialLang?: 'en' | 'ta';
+  onSavePoster: (poster: PosterProject, dims: { w: number; h: number }) => Promise<void>;
+  onRecordExport: () => Promise<void>;
+}
+
+export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
+  opportunities,
+  contentVersions,
+  posters,
+  selectedOpportunityId,
+  initialLang = 'en',
+  onSavePoster,
+  onRecordExport,
+}) => {
+  const [oppId, setOppId] = useState<string>(
+    selectedOpportunityId || opportunities[0]?.id || '',
+  );
+  const [lang, setLang] = useState<'en' | 'ta'>(initialLang);
+  const [formatKey, setFormatKey] = useState<PosterFormatKey>('instagram_portrait');
+  const [styleId, setStyleId] = useState<PosterDesignStyle>('modern');
+  const [poster, setPoster] = useState<PosterProject | null>(null);
+  const [selectedElementId, setSelectedElementId] = useState<string>('headline');
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const styleIdRef = useRef<PosterDesignStyle>(styleId);
+  useEffect(() => {
+    styleIdRef.current = styleId;
+  }, [styleId]);
+  const dragStateRef = useRef<{
+    elementId: string;
+    startX: number;
+    startY: number;
+    origXPct: number;
+    origYPct: number;
+  } | null>(null);
+
+  const activeOpp = useMemo(
+    () => opportunities.find((o) => o.id === oppId) ?? opportunities[0] ?? null,
+    [opportunities, oppId],
+  );
+
+  const activeVersion = useMemo(
+    () =>
+      contentVersions.find(
+        (v) => v.opportunityId === activeOpp?.id && v.languageCode === lang,
+      ),
+    [contentVersions, activeOpp, lang],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    async function syncPosterForSelection() {
+      if (!activeOpp) {
+        if (!cancelled) setPoster(null);
+        return;
+      }
+      const existing = posters.find(
+        (p) =>
+          p.opportunityId === activeOpp.id &&
+          p.languageCode === lang &&
+          p.formatKey === formatKey,
+      );
+      if (existing) {
+        if (!cancelled) {
+          setPoster(existing);
+          setStyleId(existing.style);
+        }
+        return;
+      }
+      const built = await createDefaultPosterProject(
+        activeOpp,
+        activeVersion,
+        lang,
+        formatKey,
+        styleIdRef.current,
+      );
+      if (!cancelled) setPoster(built);
+    }
+    syncPosterForSelection();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOpp, activeVersion, posters, lang, formatKey]);
+
+  async function rebuildTemplate(newStyle: PosterDesignStyle) {
+    if (!activeOpp) return;
+    setStyleId(newStyle);
+    const built = await createDefaultPosterProject(
+      activeOpp,
+      activeVersion,
+      lang,
+      formatKey,
+      newStyle,
+    );
+    setPoster((prev) => ({
+      ...built,
+      id: prev?.id ?? built.id,
+    }));
+  }
+
+  function updateElement(id: string, patch: Partial<PosterElement>) {
+    setPoster((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        elements: prev.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }
+
+  function handlePointerDown(e: React.PointerEvent, el: PosterElement) {
+    e.stopPropagation();
+    setSelectedElementId(el.id);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      elementId: el.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origXPct: el.xPct,
+      origYPct: el.yPct,
+    };
+  }
+
+  function handlePointerMove(e: React.PointerEvent) {
+    const drag = dragStateRef.current;
+    const container = canvasRef.current;
+    if (!drag || !container) return;
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100;
+    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100;
+
+    updateElement(drag.elementId, {
+      xPct: Math.max(0, Math.min(92, Math.round(drag.origXPct + dxPct))),
+      yPct: Math.max(0, Math.min(94, Math.round(drag.origYPct + dyPct))),
+    });
+  }
+
+  function handlePointerUp() {
+    dragStateRef.current = null;
+  }
+
+  function handleImageUpload(kind: 'uploaded_logo' | 'uploaded_photo', file: File | undefined) {
+    if (!file || !poster) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      const existing = poster.elements.find((e) => e.kind === kind);
+      if (existing) {
+        updateElement(existing.id, { imageDataUrl: dataUrl, visible: true });
+        setSelectedElementId(existing.id);
+      } else {
+        const newEl: PosterElement = {
+          id: `${kind}_${Date.now()}`,
+          kind,
+          label: kind === 'uploaded_logo' ? 'Uploaded Logo' : 'Uploaded Photo',
+          xPct: kind === 'uploaded_logo' ? 74 : 62,
+          yPct: kind === 'uploaded_logo' ? 4 : 38,
+          widthPct: kind === 'uploaded_logo' ? 20 : 32,
+          heightPct: kind === 'uploaded_logo' ? 12 : 24,
+          imageDataUrl: dataUrl,
+          visible: true,
+        };
+        setPoster((prev) =>
+          prev
+            ? {
+                ...prev,
+                elements: [...prev.elements, newEl],
+                updatedAt: new Date().toISOString(),
+              }
+            : prev,
+        );
+        setSelectedElementId(newEl.id);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function saveCurrentPoster() {
+    if (!poster) return;
+    const fmt = POSTER_FORMATS[poster.formatKey];
+    await onSavePoster(poster, { w: fmt.width, h: fmt.height });
+    setNotice('Poster layout saved to library (and synced if online).');
+    setTimeout(() => setNotice(null), 2500);
+  }
+
+  async function downloadImage(type: 'png' | 'jpeg') {
+    if (!canvasRef.current || !poster || !activeOpp) return;
+    setExporting(true);
+    setSelectedElementId('');
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const slug = activeOpp.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .slice(0, 32);
+      await exportPosterNodeToImage(
+        canvasRef.current,
+        poster.formatKey,
+        type,
+        `${slug || 'aathi-poster'}-${poster.languageCode}`,
+      );
+      await onRecordExport();
+      setNotice(`Exported ${POSTER_FORMATS[poster.formatKey].width}×${POSTER_FORMATS[poster.formatKey].height} ${type.toUpperCase()}.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (!activeOpp || !poster) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-600">
+        Create an opportunity first to design a poster.
+      </div>
+    );
+  }
+
+  const dims = POSTER_FORMATS[poster.formatKey];
+  const selectedEl = poster.elements.find((e) => e.id === selectedElementId) ?? null;
+  const previewMaxWidth = dims.width > dims.height ? 620 : 420;
+  const previewScale = previewMaxWidth / dims.width;
+
+  return (
+    <div className="space-y-5">
+      {/* Top Controls */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Opportunity</label>
+          <select
+            value={activeOpp.id}
+            onChange={(e) => setOppId(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          >
+            {opportunities.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.title}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Poster Language</label>
+          <div className="flex gap-2">
+            {(['en', 'ta'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLang(code)}
+                className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                  lang === code
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-300'
+                }`}
+              >
+                {code === 'en' ? 'English' : 'தமிழ்'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Poster Size</label>
+          <select
+            value={formatKey}
+            onChange={(e) => setFormatKey(e.target.value as PosterFormatKey)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          >
+            {Object.entries(POSTER_FORMATS).map(([k, f]) => (
+              <option key={k} value={k}>
+                {f.label} ({f.width}×{f.height})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Design Style</label>
+          <select
+            value={styleId}
+            onChange={(e) => rebuildTemplate(e.target.value as PosterDesignStyle)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          >
+            {POSTER_STYLES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="bg-teal-50 border border-teal-200 text-teal-900 text-xs font-semibold rounded-xl px-4 py-2.5">
+          {notice}
+        </div>
+      )}
+
+      {/* Workspace: Left Canvas + Right Inspector */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Interactive Canvas */}
+        <div className="lg:col-span-7 bg-slate-200/70 rounded-2xl border border-slate-300 p-4 flex flex-col items-center gap-3 overflow-x-auto">
+          <div className="flex items-center justify-between w-full text-xs text-slate-600">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <Move className="w-3.5 h-3.5" />
+              Tap & drag any block to reposition • {dims.width}×{dims.height}px
+            </span>
+            <button
+              type="button"
+              onClick={() => rebuildTemplate(styleId)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 font-semibold cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" /> Reset Layout
+            </button>
+          </div>
+
+          <div
+            ref={canvasRef}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onClick={() => setSelectedElementId('')}
+            style={{
+              width: `${previewMaxWidth}px`,
+              height: `${Math.round(dims.height * previewScale)}px`,
+              backgroundColor: poster.palette.background,
+              fontFamily: lang === 'ta' ? '"Noto Sans Tamil", "Noto Sans", sans-serif' : '"Noto Sans", sans-serif',
+            }}
+            className="relative shadow-xl overflow-hidden select-none touch-none border border-slate-300 shrink-0"
+          >
+            {/* Subtle decorative accent bar */}
+            <div
+              style={{ backgroundColor: poster.palette.primary }}
+              className="absolute top-0 left-0 right-0 h-2"
+            />
+            <div
+              style={{ backgroundColor: poster.palette.accent }}
+              className="absolute bottom-0 left-0 right-0 h-1.5"
+            />
+
+            {poster.elements
+              .filter((el) => el.visible)
+              .map((el) => {
+                const isSelected = el.id === selectedElementId;
+                const scaledFont = Math.max(9, Math.round((el.fontSizePx ?? 24) * previewScale));
+                return (
+                  <div
+                    key={el.id}
+                    onPointerDown={(e) => handlePointerDown(e, el)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedElementId(el.id);
+                    }}
+                    style={{
+                      left: `${el.xPct}%`,
+                      top: `${el.yPct}%`,
+                      width: `${el.widthPct}%`,
+                      height: `${el.heightPct}%`,
+                      color: el.color,
+                      backgroundColor: el.backgroundColor,
+                      fontSize: `${scaledFont}px`,
+                      fontWeight: el.fontWeight,
+                      textAlign: el.textAlign,
+                      lineHeight: 1.28,
+                    }}
+                    className={`absolute rounded-lg px-2 py-1 overflow-hidden cursor-move transition-shadow ${
+                      isSelected ? 'ring-2 ring-sky-500 ring-offset-1' : ''
+                    } ${el.backgroundColor ? 'flex items-center' : ''}`}
+                  >
+                    {el.imageDataUrl ? (
+                      <img
+                        src={el.imageDataUrl}
+                        alt={el.label}
+                        className="w-full h-full object-contain pointer-events-none bg-white rounded p-1"
+                      />
+                    ) : (
+                      <span className="w-full break-words whitespace-pre-wrap">{el.text}</span>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={saveCurrentPoster}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              Save Poster
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => downloadImage('png')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              {exporting ? 'Rendering…' : 'Download PNG'}
+            </button>
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => downloadImage('jpeg')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              Download JPG
+            </button>
+          </div>
+        </div>
+
+        {/* Right Inspector Panel */}
+        <div className="lg:col-span-5 space-y-4">
+          {/* Palette & Assets */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <Palette className="w-4 h-4 text-teal-700" />
+              Colors, Logo & Photo
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              {(
+                [
+                  ['background', 'Background'],
+                  ['primary', 'Primary'],
+                  ['accent', 'Accent'],
+                  ['textPrimary', 'Text'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex flex-col gap-1 font-semibold text-slate-600">
+                  {label}
+                  <input
+                    type="color"
+                    value={poster.palette[key]}
+                    onChange={(e) =>
+                      setPoster((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              palette: { ...prev.palette, [key]: e.target.value },
+                            }
+                          : prev,
+                      )
+                    }
+                    className="h-8 w-full rounded border border-slate-300 cursor-pointer"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer">
+                <ImagePlus className="w-3.5 h-3.5" />
+                Upload Logo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleImageUpload('uploaded_logo', e.target.files?.[0])}
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer">
+                <ImagePlus className="w-3.5 h-3.5" />
+                Upload Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleImageUpload('uploaded_photo', e.target.files?.[0])}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Element Layer List */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+            <h3 className="text-xs font-bold text-slate-900">Poster Layers</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {poster.elements.map((el) => (
+                <button
+                  key={el.id}
+                  type="button"
+                  onClick={() => setSelectedElementId(el.id)}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border cursor-pointer ${
+                    selectedElementId === el.id
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {el.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3 opacity-50" />}
+                  {el.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Selected Element Editor */}
+          {selectedEl && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-slate-900">Edit: {selectedEl.label}</h3>
+                <button
+                  type="button"
+                  onClick={() => updateElement(selectedEl.id, { visible: !selectedEl.visible })}
+                  className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
+                >
+                  {selectedEl.visible ? 'Hide Layer' : 'Show Layer'}
+                </button>
+              </div>
+
+              {!selectedEl.imageDataUrl && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Text (Editable Unicode / Tamil / English)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={selectedEl.text ?? ''}
+                    onChange={(e) => updateElement(selectedEl.id, { text: e.target.value })}
+                    className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-xs ${
+                      lang === 'ta' ? 'font-tamil' : ''
+                    }`}
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 text-[11px]">
+                <label className="space-y-1 font-semibold text-slate-600">
+                  Width: {selectedEl.widthPct}%
+                  <input
+                    type="range"
+                    min={10}
+                    max={96}
+                    value={selectedEl.widthPct}
+                    onChange={(e) => updateElement(selectedEl.id, { widthPct: Number(e.target.value) })}
+                    className="w-full"
+                  />
+                </label>
+                <label className="space-y-1 font-semibold text-slate-600">
+                  Height: {selectedEl.heightPct}%
+                  <input
+                    type="range"
+                    min={4}
+                    max={60}
+                    value={selectedEl.heightPct}
+                    onChange={(e) => updateElement(selectedEl.id, { heightPct: Number(e.target.value) })}
+                    className="w-full"
+                  />
+                </label>
+                {!selectedEl.imageDataUrl && (
+                  <>
+                    <label className="space-y-1 font-semibold text-slate-600">
+                      Font Size: {selectedEl.fontSizePx ?? 24}px
+                      <input
+                        type="range"
+                        min={14}
+                        max={72}
+                        value={selectedEl.fontSizePx ?? 24}
+                        onChange={(e) =>
+                          updateElement(selectedEl.id, { fontSizePx: Number(e.target.value) })
+                        }
+                        className="w-full"
+                      />
+                    </label>
+                    <label className="space-y-1 font-semibold text-slate-600">
+                      Text Color
+                      <input
+                        type="color"
+                        value={selectedEl.color ?? '#0F172A'}
+                        onChange={(e) => updateElement(selectedEl.id, { color: e.target.value })}
+                        className="h-8 w-full rounded border border-slate-300"
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

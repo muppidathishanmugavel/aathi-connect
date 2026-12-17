@@ -1,0 +1,239 @@
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, Cloud, HardDrive, Info, Search, Shield } from 'lucide-react';
+import { ALL_LANGUAGES } from '../data/indianLanguages';
+import { isSupabaseConfigured } from '../lib/supabase';
+import type { AuthSession, UILanguage, UsageStats } from '../types/studio';
+
+interface SettingsRoadmapViewProps {
+  uiLang: UILanguage;
+  onToggleUiLang: () => void;
+  session: AuthSession;
+  isOnline: boolean;
+  usage: UsageStats;
+  canInstallPwa: boolean;
+  onInstallPwa: () => void;
+}
+
+const ROADMAP = [
+  {
+    phase: 'Phase 1 (Current — Active)',
+    status: 'active',
+    items: [
+      'Installable mobile-first PWA with offline IndexedDB cache',
+      'Admin login (Supabase Auth + RLS / Local SHA-256 fallback)',
+      'Manual opportunity input + client-side PDF text extraction',
+      'Bilingual Tamil & English A–M content generator (100% free templates + optional Edge AI)',
+      'Editable HTML/CSS/QR Poster Studio (6 sizes, 8 styles, PNG/JPG download)',
+      'Content library, deadline list, preview & mandatory human approval audit',
+    ],
+  },
+  {
+    phase: 'Phase 2 — Multilingual & District Expansion',
+    status: 'planned',
+    items: [
+      'All 22 scheduled Indian languages + RTL Urdu/Kashmiri/Sindhi rendering',
+      'Full District / City / Local Area directory & location-language matrix',
+      'Modular translation confidence scoring & side-by-side translation review',
+      'Hashtag recommendation engine with manual trend overrides',
+    ],
+  },
+  {
+    phase: 'Phase 3 — Official Social Publishing & Scheduling',
+    status: 'planned',
+    items: [
+      'Meta Graph API OAuth (Instagram Professional & Facebook Pages — requires Meta App Review)',
+      'YouTube Data API v3 MP4 upload (requires Google OAuth verification)',
+      'Deduplicated publishing matrix & server-side token vault',
+    ],
+  },
+  {
+    phase: 'Phase 4 — Optional Video Studio',
+    status: 'planned',
+    items: [
+      'Browser-side Poster Slideshow MP4/WebM export with optional voiceover & subtitles',
+      'Background explainer & optional talking photo integrations (clearly disclosing AI media)',
+    ],
+  },
+  {
+    phase: 'Phase 5 — Monetisation & Policy Compliance Centre',
+    status: 'planned',
+    items: [
+      'YouTube Partner Programme, Instagram & Facebook policy checklist with official source URLs',
+      'Sponsorship, affiliate, copyright & AI-content disclosure verification',
+    ],
+  },
+];
+
+export const SettingsRoadmapView: React.FC<SettingsRoadmapViewProps> = ({
+  uiLang,
+  onToggleUiLang,
+  session,
+  isOnline,
+  usage,
+  canInstallPwa,
+  onInstallPwa,
+}) => {
+  const [search, setSearch] = useState('');
+
+  const langs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return ALL_LANGUAGES;
+    return ALL_LANGUAGES.filter(
+      (l) =>
+        l.nameEn.toLowerCase().includes(q) ||
+        l.nameNative.toLowerCase().includes(q) ||
+        l.script.toLowerCase().includes(q),
+    );
+  }, [search]);
+
+  return (
+    <div className="space-y-6">
+      {/* System Status Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            {isSupabaseConfigured ? (
+              <Cloud className="w-4 h-4 text-teal-700" />
+            ) : (
+              <HardDrive className="w-4 h-4 text-amber-600" />
+            )}
+            Storage, Auth & PWA Status
+          </h3>
+          <div className="text-xs space-y-1.5 text-slate-700">
+            <p>
+              <strong>Active Mode:</strong>{' '}
+              {session.mode === 'supabase'
+                ? 'Supabase Cloud + Offline IndexedDB Mirror'
+                : 'Local Browser Mode (IndexedDB)'}
+            </p>
+            <p>
+              <strong>Signed-in Admin:</strong> {session.fullName} ({session.email})
+            </p>
+            <p>
+              <strong>Network:</strong> {isOnline ? 'Online' : 'Offline (drafts & posters work offline)'}
+            </p>
+            <p>
+              <strong>Interface Language:</strong> {uiLang === 'en' ? 'English' : 'தமிழ் (Tamil)'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onToggleUiLang}
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer"
+            >
+              Switch Interface to {uiLang === 'en' ? 'தமிழ்' : 'English'}
+            </button>
+            {canInstallPwa && (
+              <button
+                type="button"
+                onClick={onInstallPwa}
+                className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+              >
+                Install Aathi Connect Studio PWA
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            <Shield className="w-4 h-4 text-teal-700" />
+            Cost & API Transparency
+          </h3>
+          <ul className="text-xs text-slate-700 space-y-1.5 list-disc pl-4">
+            <li>Essential features (manual entry, template generation, poster PNG/JPG export, approvals) cost ₹0.</li>
+            <li>No API secrets or OAuth tokens are ever stored in frontend code.</li>
+            <li>
+              AI generation & translation never claim unlimited free quota; if offline or unconfigured, the app falls back to deterministic factual templates.
+            </li>
+            <li>
+              Live stats recorded locally: {usage.templateGenerations} template runs, {usage.aiGenerations} AI runs, {usage.postersExported} poster exports.
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      {/* Language Directory */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm">
+              Supported Languages Directory (22 Scheduled Indian Languages + English)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Phase 1 activates English & Tamil; remaining 21 scheduled languages are prepared in schema & roadmap for Phase 2.
+            </p>
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search language or script…"
+              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {langs.map((l) => (
+            <div
+              key={l.code}
+              className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 text-xs"
+            >
+              <div>
+                <p className="font-bold text-slate-900">
+                  {l.nameEn} • {l.nameNative}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Script: {l.script} {l.isRtl ? '• RTL' : ''}
+                </p>
+              </div>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  l.phase1Supported
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {l.phase1Supported ? 'Active' : 'Phase 2'}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Phase 1-5 Roadmap */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+        <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+          <Info className="w-4 h-4 text-teal-700" />
+          Phased Development Roadmap
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {ROADMAP.map((r) => (
+            <div
+              key={r.phase}
+              className={`rounded-xl border p-4 space-y-2 ${
+                r.status === 'active'
+                  ? 'border-teal-300 bg-teal-50/50'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                {r.status === 'active' && <CheckCircle2 className="w-4 h-4 text-teal-700" />}
+                {r.phase}
+              </p>
+              <ul className="text-xs text-slate-700 space-y-1 list-disc pl-4">
+                {r.items.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
