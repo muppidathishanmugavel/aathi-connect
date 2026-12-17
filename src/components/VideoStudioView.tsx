@@ -1,12 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Download,
+  FileAudio,
   FileText,
   Film,
   ImagePlus,
+  Mic,
+  Music,
   Play,
   Square,
+  Trash2,
   Volume2,
 } from 'lucide-react';
 import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
@@ -58,6 +62,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [disclosesAiMedia, setDisclosesAiMedia] = useState(true);
   const [presenterPhotoUrl, setPresenterPhotoUrl] = useState<string | undefined>(undefined);
   const [customScript, setCustomScript] = useState('');
+  const [slide1HeadlineEdit, setSlide1HeadlineEdit] = useState('');
+  const [slide1BodyEdit, setSlide1BodyEdit] = useState('');
+
+  // Audio track states (merged into video export!)
+  const [includeAmbientMusic, setIncludeAmbientMusic] = useState(true);
+  const [voiceoverBlob, setVoiceoverBlob] = useState<Blob | null>(null);
+  const [voiceoverUrl, setVoiceoverUrl] = useState<string | null>(null);
+  const [voiceoverName, setVoiceoverName] = useState<string | null>(null);
+  const [recordingMic, setRecordingMic] = useState(false);
+  const micRecorderRef = useRef<MediaRecorder | null>(null);
+  const micChunksRef = useRef<BlobPart[]>([]);
+
   const [rendering, setRendering] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -70,7 +86,10 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     [contentVersions, activeOpp, lang],
   );
 
-  const mimeSupport = useMemo(() => getSupportedVideoMimeType(), []);
+  const mimeSupport = useMemo(
+    () => getSupportedVideoMimeType(Boolean(voiceoverBlob || includeAmbientMusic)),
+    [voiceoverBlob, includeAmbientMusic],
+  );
 
   if (!activeOpp) {
     return (
@@ -92,9 +111,59 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     reader.readAsDataURL(file);
   }
 
+  function handleAudioUpload(file: File | undefined) {
+    if (!file) return;
+    if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
+    setVoiceoverBlob(file);
+    setVoiceoverUrl(URL.createObjectURL(file));
+    setVoiceoverName(file.name);
+    setNotice(`Attached audio "${file.name}" — it will be merged into your exported video.`);
+  }
+
+  function clearVoiceover() {
+    if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
+    setVoiceoverBlob(null);
+    setVoiceoverUrl(null);
+    setVoiceoverName(null);
+  }
+
+  async function toggleMicRecording() {
+    if (recordingMic && micRecorderRef.current) {
+      micRecorderRef.current.stop();
+      setRecordingMic(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      micChunksRef.current = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) micChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const blob = new Blob(micChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
+        setVoiceoverBlob(blob);
+        setVoiceoverUrl(URL.createObjectURL(blob));
+        setVoiceoverName('Recorded Voiceover (Mic)');
+        for (const t of stream.getTracks()) t.stop();
+        setNotice('Voiceover recorded! Preview below and click Render & Download Video to merge audio + slides.');
+      };
+      micRecorderRef.current = rec;
+      rec.start();
+      setRecordingMic(true);
+      setNotice('Recording microphone voiceover… Read your script below, then click Stop Recording.');
+    } catch {
+      setNotice('Microphone access denied or unavailable. You can upload an MP3/WAV file or use Built-in Ambient Audio.');
+    }
+  }
+
   function buildSlides(): VideoRenderSlide[] {
-    const headline = activeVersion?.shortHeadline || activeOpp!.title;
-    const details = activeVersion?.shortPosterText || activeOpp!.description.slice(0, 220);
+    const headline = slide1HeadlineEdit.trim() || activeVersion?.shortHeadline || activeOpp!.title;
+    const details =
+      slide1BodyEdit.trim() ||
+      activeVersion?.shortPosterText ||
+      activeOpp!.description.slice(0, 220);
     const eligibility = activeVersion?.datesEligibilitySummary || activeOpp!.eligibility;
     const cta = activeVersion?.callToAction || activeOpp!.applicationUrl || 'See official portal';
 
@@ -143,15 +212,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
     setRendering(true);
     setProgressPct(0);
-    setNotice('Rendering video frames directly in your browser (100% free, zero paid video API)…');
+    setNotice('Merging slides, edits, and audio tracks in browser…');
     try {
-      const { blob, ext } = await renderSlideshowVideoInBrowser({
+      const { blob, ext, hasAudio } = await renderSlideshowVideoInBrowser({
         slides: buildSlides(),
         slideDurationSec: durationSec,
         backgroundColor: bgColor,
         languageCode: lang,
         aspect,
         disclosesAiMedia,
+        voiceoverBlob,
+        includeAmbientMusic,
         onProgress: setProgressPct,
       });
 
@@ -179,7 +250,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       });
       await onRecordVideoExport();
       setNotice(
-        `Exported playable ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB). Ready for YouTube Studio / Reels upload.`,
+        `Exported ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB)${hasAudio ? ' WITH merged audio track!' : ' (silent).'}. Ready for YouTube Studio / Reels.`,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Browser video rendering failed.');
@@ -190,19 +261,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Honest Free-First Video Notice */}
       <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
         <div>
-          <p className="font-bold">Optional Browser-Side Video Studio (Posters Remain Default)</p>
+          <p className="font-bold">Video + Audio Mixing Studio (100% Free Browser Export)</p>
           <p className="mt-0.5">
-            Poster Slideshows and Background Explainers render locally using HTML5 Canvas + MediaRecorder ({mimeSupport.mimeType ? `supported: ${mimeSupport.ext.toUpperCase()}` : 'unsupported in this browser'}) at zero cost. Neural lip-sync for Talking Photo requires a third-party paid GPU service — Talking Photo mode here generates a framed presenter card with Web Speech audio preview and script export without pretending to run paid lip-sync.
+            Browser security prevents capturing &quot;Preview Voiceover&quot; (Web Speech) directly into a video file. To include sound in your downloaded video, use <strong>Record Voiceover (Mic)</strong>, <strong>Upload Audio (MP3/WAV)</strong>, or keep <strong>Built-in Royalty-Free Ambient Music</strong> checked below — our studio merges the audio & slide edits into one playable video!
           </p>
         </div>
       </div>
 
-      {/* Controls */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 mb-1">Opportunity</label>
@@ -261,13 +330,102 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           </div>
         </div>
 
+        {/* Slide Text Edit Overrides */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Slide 1 Headline Override (Optional)
+            </label>
+            <input
+              type="text"
+              dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
+              value={slide1HeadlineEdit}
+              onChange={(e) => setSlide1HeadlineEdit(e.target.value)}
+              placeholder={activeVersion?.shortHeadline || activeOpp.title}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+              Slide 1 Details Override (Optional)
+            </label>
+            <input
+              type="text"
+              dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
+              value={slide1BodyEdit}
+              onChange={(e) => setSlide1BodyEdit(e.target.value)}
+              placeholder={activeVersion?.shortPosterText || activeOpp.description.slice(0, 90)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+            />
+          </div>
+        </div>
+
+        {/* Audio & Voiceover Mixing Panel */}
+        <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
+          <h3 className="text-xs font-bold text-teal-950 flex items-center gap-1.5">
+            <Music className="w-4 h-4 text-teal-700" />
+            Audio & Voiceover Track (Merged into Exported Video)
+          </h3>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleMicRecording}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                recordingMic
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
+                  : 'bg-teal-700 hover:bg-teal-800 text-white'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              {recordingMic ? 'Stop Recording Voiceover' : 'Record Voiceover (Mic)'}
+            </button>
+
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer">
+              <FileAudio className="w-3.5 h-3.5" />
+              Upload Voiceover / Music (MP3, WAV)
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => handleAudioUpload(e.target.files?.[0])}
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer px-2">
+              <input
+                type="checkbox"
+                checked={includeAmbientMusic}
+                onChange={(e) => setIncludeAmbientMusic(e.target.checked)}
+              />
+              <span>Include Royalty-Free Ambient Music Bed</span>
+            </label>
+          </div>
+
+          {voiceoverUrl && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white border border-slate-200 rounded-xl p-2.5">
+              <span className="text-xs font-semibold text-slate-800 shrink-0">
+                🎙 {voiceoverName}
+              </span>
+              <audio src={voiceoverUrl} controls className="h-8 flex-1" />
+              <button
+                type="button"
+                onClick={clearVoiceover}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Remove
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
           <label className="text-xs font-semibold text-slate-700 space-y-1">
-            Slide Duration: {durationSec}s
+            Min Slide Duration: {durationSec}s (auto-extends if voiceover is longer)
             <input
               type="range"
               min={2}
-              max={8}
+              max={10}
               value={durationSec}
               onChange={(e) => setDurationSec(Number(e.target.value))}
               className="w-full"
@@ -299,7 +457,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-xs font-bold text-slate-800">
-              Translated Script & Subtitles ({getLanguageMeta(lang).nameEn})
+              Script / Reading Guide & Subtitles ({getLanguageMeta(lang).nameEn})
             </label>
             <div className="flex gap-2">
               <button
@@ -307,7 +465,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 onClick={() => previewWebSpeech(effectiveScript, lang)}
                 className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
               >
-                <Volume2 className="w-3.5 h-3.5" /> Preview Voiceover
+                <Volume2 className="w-3.5 h-3.5" /> Read Aloud (Browser)
               </button>
               <button
                 type="button"
@@ -335,7 +493,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             onChange={(e) => setDisclosesAiMedia(e.target.checked)}
           />
           <span>
-            Include AI-assisted media disclosure watermark / metadata (required by YouTube & Meta policies when synthetic voice or AI media is used)
+            Include AI-assisted media disclosure watermark / metadata
           </span>
         </label>
 
@@ -347,7 +505,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                 className="h-full bg-teal-600 transition-all"
               />
             </div>
-            <p className="text-[11px] text-slate-600">Rendering in browser: {progressPct}%</p>
+            <p className="text-[11px] text-slate-600">Rendering video + audio in browser: {progressPct}%</p>
           </div>
         )}
 
@@ -369,7 +527,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               ? `Rendering ${progressPct}%…`
               : mode === 'text_only'
                 ? 'Download Text Announcement'
-                : `Render & Download Video (${mimeSupport.ext.toUpperCase()})`}
+                : `Merge & Download Video + Sound (${mimeSupport.ext.toUpperCase()})`}
           </button>
 
           {presenterPhotoUrl && (
