@@ -82,6 +82,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
   const [newVisibility, setNewVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
   const [scheduleDateTime, setScheduleDateTime] = useState('');
   const [confirmJob, setConfirmJob] = useState<PublishingJob | null>(null);
+  const [attachedMediaFile, setAttachedMediaFile] = useState<File | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [checkingOAuth, setCheckingOAuth] = useState(false);
 
@@ -246,11 +247,39 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
   }
 
   async function executeOfficialPublish(job: PublishingJob) {
+    const mediaFile = attachedMediaFile;
     setConfirmJob(null);
+    setAttachedMediaFile(null);
     if (!supabase || !isOnline) {
       setStatusMessage('Offline or Supabase unavailable. Use Manual Publishing Package instead.');
       return;
     }
+
+    let imageUrl: string | undefined;
+    let videoStoragePath: string | undefined;
+
+    if (mediaFile) {
+      const safeName = `${Date.now()}-${mediaFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const path = `publish-staging/${job.opportunityId}/${safeName}`;
+      const { error: upErr } = await supabase.storage
+        .from('generated-posters')
+        .upload(path, mediaFile, { upsert: true });
+
+      if (upErr) {
+        setStatusMessage(`Could not stage media file to Supabase Storage: ${upErr.message}`);
+        return;
+      }
+
+      if (job.platform === 'youtube') {
+        videoStoragePath = path;
+      } else {
+        const { data: signedData } = await supabase.storage
+          .from('generated-posters')
+          .createSignedUrl(path, 600);
+        imageUrl = signedData?.signedUrl;
+      }
+    }
+
     const ver = oppVersions.find((v) => v.id === job.contentVersionId);
     const caption =
       job.platform === 'facebook'
@@ -262,15 +291,29 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
         action: 'publish',
         platform: job.platform,
         caption,
+        imageUrl,
+        videoStoragePath,
         youtubeTitle: ver?.youtubeTitle ?? activeOpp?.title,
         youtubeDescription: ver?.youtubeDescription ?? activeOpp?.description,
         youtubeVisibility: job.youtubeVisibility ?? 'private',
       },
     });
 
+    let detailMsg = '';
+    if (error && 'context' in error && error.context && typeof (error.context as Response).text === 'function') {
+      try {
+        const raw = await (error.context as Response).clone().text();
+        const parsed = JSON.parse(raw) as { message?: string };
+        detailMsg = parsed.message || raw;
+      } catch {
+        detailMsg = error.message;
+      }
+    }
+
     if (error || !data?.published) {
       const msg =
         (data as { message?: string } | null)?.message ||
+        detailMsg ||
         error?.message ||
         'Direct OAuth API credentials not configured.';
       await onSavePublishingJob({
@@ -619,6 +662,21 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                   If server-side OAuth credentials are not yet connected, this will honestly report the block without faking success.
                 </p>
               </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                {confirmJob.platform === 'youtube'
+                  ? 'Attach Video File (MP4 / WebM from Video Studio) *'
+                  : confirmJob.platform === 'instagram'
+                    ? 'Attach Poster Image (PNG / JPG from Poster Studio) *'
+                    : 'Optional Poster Image (PNG / JPG)'}
+              </label>
+              <input
+                type="file"
+                accept={confirmJob.platform === 'youtube' ? 'video/*' : 'image/*'}
+                onChange={(e) => setAttachedMediaFile(e.target.files?.[0] ?? null)}
+                className="w-full text-xs border border-slate-300 rounded-xl p-2"
+              />
             </div>
             <div className="flex justify-end gap-2">
               <button

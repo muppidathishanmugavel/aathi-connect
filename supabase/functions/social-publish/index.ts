@@ -16,9 +16,32 @@ interface PublishPayload {
   platform?: 'instagram' | 'facebook' | 'youtube';
   caption?: string;
   imageUrl?: string;
+  videoStoragePath?: string;
   youtubeTitle?: string;
   youtubeDescription?: string;
   youtubeVisibility?: 'public' | 'unlisted' | 'private';
+}
+
+async function getYouTubeAccessToken(
+  clientId: string,
+  clientSecret: string,
+  refreshToken: string,
+): Promise<string> {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || 'Failed to refresh YouTube OAuth token');
+  }
+  return String(data.access_token);
 }
 
 Deno.serve(async (req) => {
@@ -106,43 +129,65 @@ Deno.serve(async (req) => {
             JSON.stringify({
               error: 'OAUTH_NOT_CONFIGURED',
               message:
-                'Facebook Page Graph API secrets are not configured. Use the Manual Publishing Package to post on your Page.',
+                'Facebook Page secrets (META_PAGE_ACCESS_TOKEN, META_PAGE_ID) are not set in Supabase Secrets.',
             }),
             { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
-        const fbRes = await fetch(`https://graph.facebook.com/v22.0/${metaPageId}/feed`, {
+
+        // If an imageUrl is supplied, publish as a Page Photo; otherwise publish to Page Feed
+        const endpoint = body.imageUrl
+          ? `https://graph.facebook.com/v22.0/${metaPageId}/photos`
+          : `https://graph.facebook.com/v22.0/${metaPageId}/feed`;
+
+        const payload = body.imageUrl
+          ? { url: body.imageUrl, caption: body.caption ?? '', access_token: metaPageToken }
+          : { message: body.caption ?? '', access_token: metaPageToken };
+
+        const fbRes = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: body.caption ?? '',
-            access_token: metaPageToken,
-          }),
+          body: JSON.stringify(payload),
         });
         const fbJson = await fbRes.json();
         if (!fbRes.ok) {
           return new Response(
-            JSON.stringify({ error: 'META_GRAPH_ERROR', detail: fbJson }),
+            JSON.stringify({
+              error: 'META_GRAPH_ERROR',
+              message: fbJson?.error?.message ?? 'Facebook Graph API rejected the request',
+              detail: fbJson,
+            }),
             { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
         return new Response(
-          JSON.stringify({ published: true, externalPostId: fbJson.id }),
+          JSON.stringify({ published: true, externalPostId: fbJson.post_id || fbJson.id }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
 
       if (body.platform === 'instagram') {
-        if (!metaPageToken || !igUserId || !body.imageUrl) {
+        if (!metaPageToken || !igUserId) {
           return new Response(
             JSON.stringify({
-              error: 'OAUTH_OR_MEDIA_NOT_CONFIGURED',
+              error: 'OAUTH_NOT_CONFIGURED',
               message:
-                'Instagram Graph API requires META_PAGE_ACCESS_TOKEN, IG_USER_ID, and a public HTTPS image URL. Use the Manual Publishing Package otherwise.',
+                'Instagram secrets (META_PAGE_ACCESS_TOKEN, IG_USER_ID) are not set in Supabase Secrets.',
             }),
             { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
+        if (!body.imageUrl) {
+          return new Response(
+            JSON.stringify({
+              error: 'INSTAGRAM_IMAGE_REQUIRED',
+              message:
+                'Instagram Graph API requires an image poster (upload/attach a PNG/JPG poster image before publishing).',
+            }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
         const containerRes = await fetch(
           `https://graph.facebook.com/v22.0/${igUserId}/media`,
           {
@@ -158,10 +203,15 @@ Deno.serve(async (req) => {
         const containerJson = await containerRes.json();
         if (!containerRes.ok || !containerJson.id) {
           return new Response(
-            JSON.stringify({ error: 'IG_CONTAINER_ERROR', detail: containerJson }),
+            JSON.stringify({
+              error: 'IG_CONTAINER_ERROR',
+              message: containerJson?.error?.message ?? 'Failed to create Instagram media container',
+              detail: containerJson,
+            }),
             { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
+
         const pubRes = await fetch(
           `https://graph.facebook.com/v22.0/${igUserId}/media_publish`,
           {
@@ -176,7 +226,11 @@ Deno.serve(async (req) => {
         const pubJson = await pubRes.json();
         if (!pubRes.ok) {
           return new Response(
-            JSON.stringify({ error: 'IG_PUBLISH_ERROR', detail: pubJson }),
+            JSON.stringify({
+              error: 'IG_PUBLISH_ERROR',
+              message: pubJson?.error?.message ?? 'Failed to publish Instagram container',
+              detail: pubJson,
+            }),
             { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
@@ -187,13 +241,102 @@ Deno.serve(async (req) => {
       }
 
       if (body.platform === 'youtube') {
+        if (!ytClientId || !ytClientSecret || !ytRefreshToken) {
+          return new Response(
+            JSON.stringify({
+              error: 'YOUTUBE_OAUTH_NOT_CONFIGURED',
+              message:
+                'YouTube OAuth secrets (YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN) are not set in Supabase Secrets.',
+            }),
+            { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+        if (!body.videoStoragePath) {
+          return new Response(
+            JSON.stringify({
+              error: 'YOUTUBE_VIDEO_FILE_REQUIRED',
+              message:
+                'Attach a rendered MP4/WebM video file from Video Studio before publishing to YouTube.',
+            }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
+        const { data: videoBlob, error: dlErr } = await supabase.storage
+          .from('generated-posters')
+          .download(body.videoStoragePath);
+
+        if (dlErr || !videoBlob) {
+          return new Response(
+            JSON.stringify({
+              error: 'VIDEO_STORAGE_READ_FAILED',
+              message: dlErr?.message ?? 'Could not read staged video from Supabase Storage',
+            }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
+        const accessToken = await getYouTubeAccessToken(ytClientId, ytClientSecret, ytRefreshToken);
+
+        // Initiate YouTube Data API v3 Resumable Upload
+        const initRes = await fetch(
+          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+              'X-Upload-Content-Length': String(videoBlob.size),
+              'X-Upload-Content-Type': videoBlob.type || 'video/webm',
+            },
+            body: JSON.stringify({
+              snippet: {
+                title: (body.youtubeTitle || 'Aathi Connect Opportunity').slice(0, 100),
+                description: body.youtubeDescription || '',
+                categoryId: '27', // Education
+              },
+              status: {
+                privacyStatus: body.youtubeVisibility || 'private',
+                selfDeclaredMadeForKids: false,
+              },
+            }),
+          },
+        );
+
+        const uploadLocation = initRes.headers.get('location');
+        if (!initRes.ok || !uploadLocation) {
+          const errTxt = await initRes.text();
+          return new Response(
+            JSON.stringify({
+              error: 'YOUTUBE_INIT_FAILED',
+              message: `YouTube upload init failed (${initRes.status}): ${errTxt.slice(0, 250)}`,
+            }),
+            { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
+        const uploadRes = await fetch(uploadLocation, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': videoBlob.type || 'video/webm',
+          },
+          body: videoBlob,
+        });
+        const ytJson = await uploadRes.json();
+        if (!uploadRes.ok || !ytJson.id) {
+          return new Response(
+            JSON.stringify({
+              error: 'YOUTUBE_UPLOAD_FAILED',
+              message: ytJson?.error?.message ?? 'YouTube upload failed',
+              detail: ytJson,
+            }),
+            { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
         return new Response(
-          JSON.stringify({
-            error: 'YOUTUBE_VIDEO_UPLOAD_REQUIRES_BINARY_FILE',
-            message:
-              'YouTube Data API v3 requires a rendered MP4/WebM video file (YouTube has no general Community image-post API). Export a Poster Slideshow video in Video Studio and upload via YouTube Studio or configured OAuth pipeline.',
-          }),
-          { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          JSON.stringify({ published: true, externalPostId: ytJson.id }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
     }
@@ -204,7 +347,10 @@ Deno.serve(async (req) => {
     });
   } catch (err) {
     return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : 'Unknown error' }),
+      JSON.stringify({
+        error: 'SOCIAL_PUBLISH_EXCEPTION',
+        message: err instanceof Error ? err.message : 'Unknown error',
+      }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
