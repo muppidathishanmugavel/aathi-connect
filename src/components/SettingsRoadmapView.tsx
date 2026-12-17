@@ -40,28 +40,30 @@ const ROADMAP = [
     ],
   },
   {
-    phase: 'Phase 3 — Official Social Publishing & Scheduling',
-    status: 'planned',
+    phase: 'Phase 3 (Completed — Active)',
+    status: 'active',
     items: [
-      'Meta Graph API OAuth (Instagram Professional & Facebook Pages — requires Meta App Review)',
-      'YouTube Data API v3 MP4 upload (requires Google OAuth verification)',
-      'Deduplicated publishing matrix & server-side token vault',
+      'Meta Graph API (Instagram Professional & Facebook Pages) & YouTube Data API v3 gateway',
+      'Location & Language Publishing Matrix with duplicate prevention & bulk approval gate',
+      'Scheduling (IST) & Publishing Audit Logs + Manual Publishing Package fallback',
     ],
   },
   {
-    phase: 'Phase 4 — Optional Video Studio',
-    status: 'planned',
+    phase: 'Phase 4 (Completed — Active)',
+    status: 'active',
     items: [
-      'Browser-side Poster Slideshow MP4/WebM export with optional voiceover & subtitles',
-      'Background explainer & optional talking photo integrations (clearly disclosing AI media)',
+      'Browser-side Poster Slideshow & Background Explainer video export (Canvas + MediaRecorder)',
+      'Talking Photo framed presenter mode with Web Speech preview & AI media disclosures',
+      'Monthly Content Calendar & 10-status approval workflow pipeline',
     ],
   },
   {
-    phase: 'Phase 5 — Monetisation & Policy Compliance Centre',
-    status: 'planned',
+    phase: 'Phase 5 (Completed — Active)',
+    status: 'active',
     items: [
-      'YouTube Partner Programme, Instagram & Facebook policy checklist with official source URLs',
-      'Sponsorship, affiliate, copyright & AI-content disclosure verification',
+      'Monetisation & Platform Policy Compliance Centre with dated official policy links',
+      '10-point per-post compliance checklist & risk evaluation',
+      'Real studio analytics & CSV report export (zero fabricated data)',
     ],
   },
 ];

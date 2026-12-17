@@ -59,6 +59,10 @@ export const UI_COPY: Record<
       hashtags: string;
       contentReview: string;
       posterStudio: string;
+      videoStudio: string;
+      publishing: string;
+      calendar: string;
+      policy: string;
       library: string;
       settings: string;
     };
@@ -76,14 +80,18 @@ export const UI_COPY: Record<
     brandSubtitle: 'Multilingual Public Opportunity Studio',
     nav: {
       dashboard: 'Dashboard',
-      create: 'Create Opportunity',
+      create: 'Create Content',
       translations: 'Translation Centre',
       locations: 'Location Manager',
       hashtags: 'Hashtag Explorer',
-      contentReview: 'Content & Preview',
+      contentReview: 'Preview & Approval',
       posterStudio: 'Poster Studio',
+      videoStudio: 'Video Studio',
+      publishing: 'Publishing Centre',
+      calendar: 'Content Calendar',
+      policy: 'Monetisation Checker',
       library: 'Content Library',
-      settings: 'Settings & Roadmap',
+      settings: 'Settings',
     },
     online: 'Online',
     offline: 'Offline (Saved drafts & posters available)',
@@ -104,8 +112,12 @@ export const UI_COPY: Record<
       hashtags: 'ஹேஷ்டேக் தேடல்',
       contentReview: 'உள்ளடக்கம் & ஒப்புதல்',
       posterStudio: 'சுவரொட்டி வடிவமைப்பு',
+      videoStudio: 'வீடியோ ஸ்டுடியோ',
+      publishing: 'வெளியீட்டு மையம்',
+      calendar: 'உள்ளடக்க நாட்காட்டி',
+      policy: 'கொள்கை சரிபார்ப்பு',
       library: 'உள்ளடக்க நூலகம்',
-      settings: 'அமைப்புகள் & திட்டம்',
+      settings: 'அமைப்புகள்',
     },
     online: 'இணையம் உள்ளது',
     offline: 'இணையம் இல்லை (சேமித்த வரைவுகள் கிடைக்கும்)',

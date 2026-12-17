@@ -2,18 +2,30 @@ import type {
   ApprovalRecord,
   ContentVersion,
   Opportunity,
+  PlatformPolicyRef,
+  PolicyCheckRecord,
   PosterProject,
+  PublishingJob,
+  PublishingLog,
+  SocialAccount,
   UsageStats,
+  VideoProject,
 } from '../types/studio';
 
 const DB_NAME = 'aathi-connect-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = [
   'opportunities',
   'content_versions',
   'posters',
   'approvals',
+  'social_accounts',
+  'publishing_jobs',
+  'publishing_logs',
+  'video_projects',
+  'platform_policies',
+  'policy_checks',
   'meta',
 ] as const;
 
@@ -81,7 +93,6 @@ async function setMeta<T>(key: string, value: T): Promise<void> {
   await putInStore('meta', { key, value });
 }
 
-// Web Crypto SHA-256 salted hash for Local Admin Passphrase
 async function hashPassphrase(passphrase: string, salt: string): Promise<string> {
   const encoder = new TextEncoder();
   const data = encoder.encode(`${salt}:${passphrase}`);
@@ -119,24 +130,42 @@ export const offlineDb = {
   listApprovals: () => getAllFromStore<ApprovalRecord>('approvals'),
   saveApproval: (item: ApprovalRecord) => putInStore('approvals', item),
 
+  // Phase 3: Social Accounts, Publishing Jobs & Logs
+  listSocialAccounts: () => getAllFromStore<SocialAccount>('social_accounts'),
+  saveSocialAccount: (item: SocialAccount) => putInStore('social_accounts', item),
+  listPublishingJobs: () => getAllFromStore<PublishingJob>('publishing_jobs'),
+  savePublishingJob: (item: PublishingJob) => putInStore('publishing_jobs', item),
+  deletePublishingJob: (id: string) => deleteFromStore('publishing_jobs', id),
+  listPublishingLogs: () => getAllFromStore<PublishingLog>('publishing_logs'),
+  savePublishingLog: (item: PublishingLog) => putInStore('publishing_logs', item),
+
+  // Phase 4: Video Projects
+  listVideoProjects: () => getAllFromStore<VideoProject>('video_projects'),
+  saveVideoProject: (item: VideoProject) => putInStore('video_projects', item),
+
+  // Phase 5: Platform Policies & Checks
+  listPlatformPolicies: () => getAllFromStore<PlatformPolicyRef>('platform_policies'),
+  savePlatformPolicy: (item: PlatformPolicyRef) => putInStore('platform_policies', item),
+  listPolicyChecks: () => getAllFromStore<PolicyCheckRecord>('policy_checks'),
+  savePolicyCheck: (item: PolicyCheckRecord) => putInStore('policy_checks', item),
+
   // Usage Stats
   async getUsageStats(): Promise<UsageStats> {
     const existing = await getMeta<UsageStats>('usage_stats');
-    return (
-      existing ?? {
-        templateGenerations: 0,
-        aiGenerations: 0,
-        postersExported: 0,
-        documentsParsed: 0,
-        lastUpdated: new Date().toISOString(),
-      }
-    );
+    return {
+      templateGenerations: existing?.templateGenerations ?? 0,
+      aiGenerations: existing?.aiGenerations ?? 0,
+      postersExported: existing?.postersExported ?? 0,
+      documentsParsed: existing?.documentsParsed ?? 0,
+      videosExported: existing?.videosExported ?? 0,
+      lastUpdated: existing?.lastUpdated ?? new Date().toISOString(),
+    };
   },
   async bumpUsage(field: keyof Omit<UsageStats, 'lastUpdated'>): Promise<UsageStats> {
     const current = await this.getUsageStats();
     const updated: UsageStats = {
       ...current,
-      [field]: current[field] + 1,
+      [field]: (current[field] ?? 0) + 1,
       lastUpdated: new Date().toISOString(),
     };
     await setMeta('usage_stats', updated);

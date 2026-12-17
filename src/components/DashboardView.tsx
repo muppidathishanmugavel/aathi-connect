@@ -35,6 +35,10 @@ interface DashboardViewProps {
       | 'hashtags'
       | 'review'
       | 'poster'
+      | 'videos'
+      | 'publishing'
+      | 'calendar'
+      | 'policy'
       | 'library'
       | 'settings',
     oppId?: string,
@@ -122,7 +126,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1.5">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider bg-white/15 px-2.5 py-1 rounded-full">
-              Phase 2 Studio • All 22 Indian Languages + Gemini Adapter
+              Phases 1–5 Complete • 23 Languages • Posters • Video • Publishing & Compliance
             </span>
             <h2 className="text-xl sm:text-2xl font-bold">
               {uiLang === 'ta'
@@ -256,6 +260,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex justify-between py-1.5 border-b border-slate-100">
               <span className="text-slate-600">Posters Exported (PNG/JPG)</span>
               <span className="font-bold text-slate-900">{usage.postersExported}</span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-slate-100">
+              <span className="text-slate-600">Videos Exported (Browser)</span>
+              <span className="font-bold text-slate-900">{usage.videosExported ?? 0}</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100">
               <span className="text-slate-600">Documents Parsed (PDF/TXT)</span>

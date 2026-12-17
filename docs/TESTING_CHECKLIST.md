@@ -33,8 +33,8 @@
 - [ ] **Hashtag Explorer**: Test Instagram/Facebook/YouTube tag limits, add manual trending keywords, and apply hashtags to a content version.
 - [ ] **Regional Posters & Logo**: Click **Add Aathi Logo** in Poster Studio, switch to Hindi/Urdu/Tamil, and download PNG/JPG.
 
-## Future Development Roadmap (Phases 3–5)
+## Phase 3, 4 & 5 Verification Checklist
 
-- **Phase 3**: Secure server-side OAuth + Meta Graph API (Instagram/Facebook) + YouTube Data API v3 publishing matrix and scheduler.
-- **Phase 4**: Browser-side Poster Slideshow MP4/WebM generator, Background Explainer, and optional Talking Photo adapters with AI media disclosures.
-- **Phase 5**: Monetisation & Platform Policy Compliance Centre with verified official policy links and per-post compliance checklists.
+- [ ] **Phase 3 — Publishing Centre & Matrix**: Add Instagram/Facebook/YouTube matrix rows, verify duplicate `dedupeKey` blocking, test bulk approval guard on unreviewed versions, download Manual Publishing Package, and verify audit logs.
+- [ ] **Phase 4 — Video Studio & Calendar**: Render a Poster Slideshow or Background Explainer video in browser, test Web Speech preview, toggle AI disclosure checkbox, and inspect monthly deadlines/scheduled posts in Content Calendar.
+- [ ] **Phase 5 — Monetisation & Policy Checker**: Run the 10-point compliance checklist, verify `Potential policy violation` vs `No obvious issue detected` computation, verify/edit an official policy card date, and export the CSV studio report.

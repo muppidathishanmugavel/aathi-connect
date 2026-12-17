@@ -233,11 +233,110 @@ export interface ApprovalRecord {
   createdAt: string;
 }
 
+// Phase 3: Social Publishing & Matrix
+export type SocialPlatform = 'instagram' | 'facebook' | 'youtube';
+
+export interface SocialAccount {
+  id: string;
+  platform: SocialPlatform;
+  accountLabel: string;
+  externalAccountId: string;
+  profileUrl: string;
+  connectionStatus: 'connected' | 'expired' | 'disconnected' | 'pending_review';
+  scopes: string[];
+  requirementNote: string;
+  connectedAt?: string;
+  updatedAt: string;
+}
+
+export interface PublishingJob {
+  id: string;
+  opportunityId: string;
+  contentVersionId?: string;
+  posterId?: string;
+  platform: SocialPlatform;
+  locationLabel: string;
+  languageCode: LanguageCode;
+  formatType: 'poster' | 'video' | 'text_package';
+  dedupeKey: string;
+  status: 'draft' | 'pending' | 'approved' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled';
+  scheduledFor?: string;
+  youtubeVisibility?: 'public' | 'unlisted' | 'private';
+  externalPostId?: string;
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublishingLog {
+  id: string;
+  publishingJobId?: string;
+  actorLabel: string;
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
+// Phase 4: Optional Video Studio
+export type VideoMode = 'talking_photo' | 'background_explainer' | 'poster_slideshow' | 'text_only';
+
+export interface VideoProject {
+  id: string;
+  opportunityId: string;
+  contentVersionId?: string;
+  mode: VideoMode;
+  languageCode: LanguageCode;
+  scriptText: string;
+  disclosesAiMedia: boolean;
+  slideDurationSec: number;
+  backgroundColor: string;
+  status: 'draft' | 'rendered_local';
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Phase 5: Monetisation & Platform Policy Compliance
+export interface PlatformPolicyRef {
+  id: string;
+  platform: 'youtube' | 'instagram' | 'facebook' | 'general';
+  policyTitle: string;
+  summary: string;
+  officialUrl: string;
+  lastVerifiedDate: string | null;
+  verificationStatus: 'verified_manual' | 'requires_verification';
+  updatedAt: string;
+}
+
+export type PolicyCheckStatus = 'no_obvious_issue' | 'needs_manual_review' | 'potential_violation';
+
+export interface PolicyCheckRecord {
+  id: string;
+  opportunityId: string;
+  contentVersionId?: string;
+  isOriginalContent: boolean;
+  isSourceIdentified: boolean;
+  hasCopyrightPermission: boolean;
+  isImageLegallyUsable: boolean;
+  isMusicLicensed: boolean;
+  isNotMisleading: boolean;
+  noUndisclosedSponsorship: boolean;
+  affiliateLinksDisclosed: boolean;
+  followsPlatformPolicies: boolean;
+  aiDisclosureRequired: boolean;
+  aiDisclosureAdded: boolean;
+  policyStatus: PolicyCheckStatus;
+  reviewerNotes: string;
+  checkedByLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface UsageStats {
   templateGenerations: number;
   aiGenerations: number;
   postersExported: number;
   documentsParsed: number;
+  videosExported: number;
   lastUpdated: string;
 }
 

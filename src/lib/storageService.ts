@@ -1,3 +1,4 @@
+import { AATHI_PROFILES } from '../data/uiStrings';
 import { offlineDb } from './offlineDb';
 import { supabase } from './supabase';
 import type {
@@ -5,9 +6,134 @@ import type {
   AuthMode,
   ContentVersion,
   Opportunity,
+  PlatformPolicyRef,
+  PolicyCheckRecord,
   PosterProject,
+  PublishingJob,
+  PublishingLog,
+  SocialAccount,
   UsageStats,
+  VideoProject,
 } from '../types/studio';
+
+export const DEFAULT_SOCIAL_ACCOUNTS: SocialAccount[] = [
+  {
+    id: '00000000-0000-4000-8000-000000000101',
+    platform: 'instagram',
+    accountLabel: `Instagram (${AATHI_PROFILES.instagramHandle})`,
+    externalAccountId: 'aathi_connect',
+    profileUrl: AATHI_PROFILES.instagramUrl,
+    connectionStatus: 'disconnected',
+    scopes: ['instagram_basic', 'instagram_content_publish', 'pages_show_list'],
+    requirementNote:
+      'Requires an Instagram Professional account linked to a Facebook Page and Meta App Review.',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000102',
+    platform: 'facebook',
+    accountLabel: `Facebook Page (${AATHI_PROFILES.facebookName})`,
+    externalAccountId: '61569717320633',
+    profileUrl: AATHI_PROFILES.facebookUrl,
+    connectionStatus: 'disconnected',
+    scopes: ['pages_manage_posts', 'pages_read_engagement'],
+    requirementNote:
+      'Requires a Facebook Page (personal profiles unsupported) and Meta App Review.',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000103',
+    platform: 'youtube',
+    accountLabel: `YouTube (${AATHI_PROFILES.youtubeHandle})`,
+    externalAccountId: 'UC7yzTv1ccycn4VC_SKquoCw',
+    profileUrl: AATHI_PROFILES.youtubeUrl,
+    connectionStatus: 'disconnected',
+    scopes: ['https://www.googleapis.com/auth/youtube.upload'],
+    requirementNote:
+      'Requires Google OAuth verification (unverified apps upload private-only). No general Community image-post API exists.',
+    updatedAt: new Date().toISOString(),
+  },
+];
+
+export const DEFAULT_POLICY_REFERENCES: PlatformPolicyRef[] = [
+  {
+    id: '00000000-0000-4000-8000-000000000201',
+    platform: 'youtube',
+    policyTitle: 'YouTube Partner Programme (YPP) Overview & Eligibility',
+    summary:
+      'Check official YouTube Help for current subscriber, watch-hour, or Shorts-view thresholds before planning monetisation. Passing any internal checklist does not guarantee approval.',
+    officialUrl: 'https://support.google.com/youtube/answer/72851',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000202',
+    platform: 'youtube',
+    policyTitle: 'YouTube Reused & Repetitious Content Policies',
+    summary:
+      'Videos must add original commentary, educational context, or meaningful transformation. Mass-generated repetitive slideshows without narration or commentary risk demonetisation.',
+    officialUrl: 'https://support.google.com/youtube/answer/1311392',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000203',
+    platform: 'youtube',
+    policyTitle: 'YouTube Advertiser-Friendly & Copyright / Music Guidelines',
+    summary:
+      'Use only royalty-free or properly licensed audio and visuals; verify official notices accurately without sensationalism.',
+    officialUrl: 'https://support.google.com/youtube/answer/6162278',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000204',
+    platform: 'youtube',
+    policyTitle: 'YouTube Altered or Synthetic (AI) Content Disclosure',
+    summary:
+      'Realistic altered or synthetic voices, faces, or scenes must be disclosed in YouTube Studio.',
+    officialUrl: 'https://support.google.com/youtube/answer/14328491',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000205',
+    platform: 'instagram',
+    policyTitle: 'Instagram Partner Monetisation & Community Guidelines',
+    summary:
+      'Requires authentic engagement, original/curated value, accurate public information, and compliance with Meta Community Standards.',
+    officialUrl: 'https://help.instagram.com/512371932629820',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000206',
+    platform: 'facebook',
+    policyTitle: 'Facebook Content Monetisation & Meta Branded Content Rules',
+    summary:
+      'Paid partnerships, sponsorships, and affiliate links require explicit Paid Partnership tags and clear user-facing disclosures.',
+    officialUrl: 'https://www.facebook.com/business/help/221149188908254',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000207',
+    platform: 'general',
+    policyTitle: 'Copyright, Licensing, Affiliate Disclosure & Anti-Spam Standards',
+    summary:
+      'Never publish copyrighted posters/documents without permission, disclose affiliate or sponsored links, and avoid repetitive spam posting.',
+    officialUrl: 'https://transparency.meta.com/policies/community-standards/',
+    lastVerifiedDate: null,
+    verificationStatus: 'requires_verification',
+    updatedAt: new Date().toISOString(),
+  },
+];
 
 function toSnakeOpportunity(opp: Opportunity, userId?: string) {
   return {
@@ -84,23 +210,67 @@ export const storageService = {
     contentVersions: ContentVersion[];
     posters: PosterProject[];
     approvals: ApprovalRecord[];
+    socialAccounts: SocialAccount[];
+    publishingJobs: PublishingJob[];
+    publishingLogs: PublishingLog[];
+    videoProjects: VideoProject[];
+    platformPolicies: PlatformPolicyRef[];
+    policyChecks: PolicyCheckRecord[];
     usage: UsageStats;
     syncNote?: string;
   }> {
-    const localOpps = await offlineDb.listOpportunities();
-    const localVersions = await offlineDb.listContentVersions();
-    const localPosters = await offlineDb.listPosters();
-    const localApprovals = await offlineDb.listApprovals();
-    const usage = await offlineDb.getUsageStats();
+    const [
+      localOpps,
+      localVersions,
+      localPosters,
+      localApprovals,
+      localAccounts,
+      localJobs,
+      localLogs,
+      localVideos,
+      localPolicies,
+      localChecks,
+      usage,
+    ] = await Promise.all([
+      offlineDb.listOpportunities(),
+      offlineDb.listContentVersions(),
+      offlineDb.listPosters(),
+      offlineDb.listApprovals(),
+      offlineDb.listSocialAccounts(),
+      offlineDb.listPublishingJobs(),
+      offlineDb.listPublishingLogs(),
+      offlineDb.listVideoProjects(),
+      offlineDb.listPlatformPolicies(),
+      offlineDb.listPolicyChecks(),
+      offlineDb.getUsageStats(),
+    ]);
+
+    const seededAccounts =
+      localAccounts.length > 0 ? localAccounts : DEFAULT_SOCIAL_ACCOUNTS;
+    const seededPolicies =
+      localPolicies.length > 0 ? localPolicies : DEFAULT_POLICY_REFERENCES;
+
+    if (localAccounts.length === 0) {
+      for (const acc of seededAccounts) await offlineDb.saveSocialAccount(acc);
+    }
+    if (localPolicies.length === 0) {
+      for (const pol of seededPolicies) await offlineDb.savePlatformPolicy(pol);
+    }
 
     if (mode === 'supabase' && supabase && isOnline) {
       try {
-        const [oppRes, verRes, posterRes, appRes] = await Promise.all([
-          supabase.from('opportunities').select('*').order('updated_at', { ascending: false }),
-          supabase.from('content_versions').select('*').order('updated_at', { ascending: false }),
-          supabase.from('generated_posters').select('*').order('updated_at', { ascending: false }),
-          supabase.from('content_approvals').select('*').order('created_at', { ascending: false }),
-        ]);
+        const [oppRes, verRes, posterRes, appRes, jobRes, logRes, vidRes, polRes, chkRes] =
+          await Promise.all([
+            supabase.from('opportunities').select('*').order('updated_at', { ascending: false }),
+            supabase.from('content_versions').select('*').order('updated_at', { ascending: false }),
+            supabase.from('generated_posters').select('*').order('updated_at', { ascending: false }),
+            supabase.from('content_approvals').select('*').order('created_at', { ascending: false }),
+            supabase.from('publishing_jobs').select('*').order('updated_at', { ascending: false }),
+            supabase.from('publishing_logs').select('*').order('created_at', { ascending: false }),
+            supabase.from('video_projects').select('*').order('updated_at', { ascending: false }),
+            supabase.from('platform_policies').select('*'),
+            supabase.from('policy_checks').select('*').order('updated_at', { ascending: false }),
+          ]);
 
         if (!oppRes.error && oppRes.data) {
           const remoteOpps = oppRes.data.map((r) => {
@@ -121,9 +291,7 @@ export const storageService = {
                 }
               : mapped;
           });
-          for (const opp of remoteOpps) {
-            await offlineDb.saveOpportunity(opp);
-          }
+          for (const opp of remoteOpps) await offlineDb.saveOpportunity(opp);
 
           const remoteVersions: ContentVersion[] = (verRes.data ?? []).map((v) => ({
             id: v.id,
@@ -153,9 +321,7 @@ export const storageService = {
             createdAt: v.created_at,
             updatedAt: v.updated_at,
           }));
-          for (const ver of remoteVersions) {
-            await offlineDb.saveContentVersion(ver);
-          }
+          for (const ver of remoteVersions) await offlineDb.saveContentVersion(ver);
 
           const remotePosters: PosterProject[] = (posterRes.data ?? []).map((p) => ({
             ...(p.poster_state as PosterProject),
@@ -167,9 +333,7 @@ export const storageService = {
             createdAt: p.created_at,
             updatedAt: p.updated_at,
           }));
-          for (const pos of remotePosters) {
-            await offlineDb.savePoster(pos);
-          }
+          for (const pos of remotePosters) await offlineDb.savePoster(pos);
 
           const remoteApprovals: ApprovalRecord[] = (appRes.data ?? []).map((a) => ({
             id: a.id,
@@ -182,15 +346,102 @@ export const storageService = {
             checklistConfirmed: Boolean(a.checklist_confirmed),
             createdAt: a.created_at,
           }));
-          for (const app of remoteApprovals) {
-            await offlineDb.saveApproval(app);
-          }
+          for (const app of remoteApprovals) await offlineDb.saveApproval(app);
+
+          const remoteJobs: PublishingJob[] = (jobRes.data ?? []).map((j) => {
+            const localMatch = localJobs.find((l) => l.id === j.id);
+            return {
+              id: j.id,
+              opportunityId: j.opportunity_id,
+              contentVersionId: j.content_version_id ?? undefined,
+              posterId: j.poster_id ?? undefined,
+              platform: j.platform,
+              locationLabel: j.location_label,
+              languageCode: j.language_code,
+              formatType: j.format_type,
+              dedupeKey: j.dedupe_key,
+              status: j.status,
+              scheduledFor: localMatch?.scheduledFor,
+              youtubeVisibility: localMatch?.youtubeVisibility,
+              externalPostId: j.external_post_id ?? undefined,
+              errorMessage: j.error_message ?? undefined,
+              createdAt: j.created_at,
+              updatedAt: j.updated_at,
+            };
+          });
+          for (const jb of remoteJobs) await offlineDb.savePublishingJob(jb);
+
+          const remoteLogs: PublishingLog[] = (logRes.data ?? []).map((lg) => ({
+            id: lg.id,
+            publishingJobId: lg.publishing_job_id ?? undefined,
+            actorLabel: lg.actor_id ?? 'Admin',
+            action: lg.action,
+            details: JSON.stringify(lg.details ?? {}),
+            createdAt: lg.created_at,
+          }));
+
+          const remoteVideos: VideoProject[] = (vidRes.data ?? []).map((vp) => ({
+            id: vp.id,
+            opportunityId: vp.opportunity_id,
+            contentVersionId: vp.content_version_id ?? undefined,
+            mode: vp.mode,
+            languageCode: vp.language_code,
+            scriptText: vp.script_text,
+            disclosesAiMedia: Boolean(vp.discloses_ai_media),
+            slideDurationSec: 4,
+            backgroundColor: '#0F766E',
+            status: vp.status === 'rendered_local' ? 'rendered_local' : 'draft',
+            createdAt: vp.created_at,
+            updatedAt: vp.updated_at,
+          }));
+
+          const remotePolicies: PlatformPolicyRef[] =
+            polRes.data && polRes.data.length > 0
+              ? polRes.data.map((pp) => ({
+                  id: pp.id,
+                  platform: pp.platform,
+                  policyTitle: pp.policy_title,
+                  summary: pp.summary,
+                  officialUrl: pp.official_url,
+                  lastVerifiedDate: pp.last_verified_date ?? null,
+                  verificationStatus: pp.verification_status,
+                  updatedAt: pp.updated_at,
+                }))
+              : seededPolicies;
+
+          const remoteChecks: PolicyCheckRecord[] = (chkRes.data ?? []).map((c) => ({
+            id: c.id,
+            opportunityId: c.opportunity_id,
+            contentVersionId: c.content_version_id ?? undefined,
+            isOriginalContent: Boolean(c.is_original_content),
+            isSourceIdentified: Boolean(c.is_source_identified),
+            hasCopyrightPermission: Boolean(c.has_copyright_permission),
+            isImageLegallyUsable: Boolean(c.is_image_legally_usable),
+            isMusicLicensed: Boolean(c.is_music_licensed),
+            isNotMisleading: Boolean(c.is_not_misleading),
+            noUndisclosedSponsorship: Boolean(c.no_undisclosed_sponsorship),
+            affiliateLinksDisclosed: Boolean(c.affiliate_links_disclosed),
+            followsPlatformPolicies: Boolean(c.follows_platform_policies),
+            aiDisclosureRequired: Boolean(c.ai_disclosure_required),
+            aiDisclosureAdded: Boolean(c.ai_disclosure_added),
+            policyStatus: c.policy_status,
+            reviewerNotes: c.reviewer_notes ?? '',
+            checkedByLabel: c.checked_by ?? 'Admin',
+            createdAt: c.created_at,
+            updatedAt: c.updated_at,
+          }));
 
           return {
             opportunities: remoteOpps,
             contentVersions: remoteVersions.length > 0 ? remoteVersions : localVersions,
             posters: remotePosters.length > 0 ? remotePosters : localPosters,
             approvals: remoteApprovals.length > 0 ? remoteApprovals : localApprovals,
+            socialAccounts: seededAccounts,
+            publishingJobs: remoteJobs.length > 0 ? remoteJobs : localJobs,
+            publishingLogs: remoteLogs.length > 0 ? remoteLogs : localLogs,
+            videoProjects: remoteVideos.length > 0 ? remoteVideos : localVideos,
+            platformPolicies: remotePolicies,
+            policyChecks: remoteChecks.length > 0 ? remoteChecks : localChecks,
             usage,
           };
         }
@@ -200,6 +451,12 @@ export const storageService = {
           contentVersions: localVersions,
           posters: localPosters,
           approvals: localApprovals,
+          socialAccounts: seededAccounts,
+          publishingJobs: localJobs,
+          publishingLogs: localLogs,
+          videoProjects: localVideos,
+          platformPolicies: seededPolicies,
+          policyChecks: localChecks,
           usage,
           syncNote: 'Using offline IndexedDB cache because Supabase could not be reached.',
         };
@@ -211,6 +468,12 @@ export const storageService = {
       contentVersions: localVersions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       posters: localPosters.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       approvals: localApprovals.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      socialAccounts: seededAccounts,
+      publishingJobs: localJobs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      publishingLogs: localLogs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      videoProjects: localVideos.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+      platformPolicies: seededPolicies,
+      policyChecks: localChecks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
       usage,
     };
   },
@@ -261,7 +524,12 @@ export const storageService = {
     }
   },
 
-  async savePoster(poster: PosterProject, dimensions: { w: number; h: number }, mode: AuthMode, userId?: string): Promise<void> {
+  async savePoster(
+    poster: PosterProject,
+    dimensions: { w: number; h: number },
+    mode: AuthMode,
+    userId?: string,
+  ): Promise<void> {
     await offlineDb.savePoster(poster);
     if (mode === 'supabase' && supabase && navigator.onLine) {
       await supabase.from('generated_posters').upsert({
@@ -291,6 +559,123 @@ export const storageService = {
         reviewer_id: userId ?? null,
         notes: record.notes,
         checklist_confirmed: record.checklistConfirmed,
+      });
+    }
+  },
+
+  async saveSocialAccount(account: SocialAccount, mode: AuthMode, userId?: string): Promise<void> {
+    await offlineDb.saveSocialAccount(account);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('social_accounts').upsert({
+        id: account.id,
+        platform: account.platform,
+        account_label: account.accountLabel,
+        external_account_id: account.externalAccountId,
+        connection_status: account.connectionStatus,
+        scopes: account.scopes,
+        connected_by: userId ?? null,
+        connected_at: account.connectedAt ?? null,
+        updated_at: account.updatedAt,
+      });
+    }
+  },
+
+  async savePublishingJob(job: PublishingJob, mode: AuthMode): Promise<void> {
+    await offlineDb.savePublishingJob(job);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('publishing_jobs').upsert({
+        id: job.id,
+        opportunity_id: job.opportunityId,
+        content_version_id: job.contentVersionId ?? null,
+        poster_id: job.posterId ?? null,
+        platform: job.platform,
+        location_label: job.locationLabel,
+        language_code: job.languageCode,
+        format_type: job.formatType,
+        dedupe_key: job.dedupeKey,
+        status: job.status,
+        external_post_id: job.externalPostId ?? null,
+        error_message: job.errorMessage ?? null,
+        updated_at: job.updatedAt,
+      });
+    }
+  },
+
+  async deletePublishingJob(id: string, mode: AuthMode): Promise<void> {
+    await offlineDb.deletePublishingJob(id);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('publishing_jobs').delete().eq('id', id);
+    }
+  },
+
+  async savePublishingLog(log: PublishingLog, mode: AuthMode, userId?: string): Promise<void> {
+    await offlineDb.savePublishingLog(log);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('publishing_logs').insert({
+        id: log.id,
+        publishing_job_id: log.publishingJobId ?? null,
+        actor_id: userId ?? null,
+        action: log.action,
+        details: { summary: log.details, actor: log.actorLabel },
+      });
+    }
+  },
+
+  async saveVideoProject(project: VideoProject, mode: AuthMode): Promise<void> {
+    await offlineDb.saveVideoProject(project);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('video_projects').upsert({
+        id: project.id,
+        opportunity_id: project.opportunityId,
+        content_version_id: project.contentVersionId ?? null,
+        mode: project.mode,
+        language_code: project.languageCode,
+        script_text: project.scriptText,
+        discloses_ai_media: project.disclosesAiMedia,
+        status: project.status,
+        updated_at: project.updatedAt,
+      });
+    }
+  },
+
+  async savePlatformPolicy(policy: PlatformPolicyRef, mode: AuthMode): Promise<void> {
+    await offlineDb.savePlatformPolicy(policy);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('platform_policies').upsert({
+        id: policy.id,
+        platform: policy.platform,
+        policy_title: policy.policyTitle,
+        summary: policy.summary,
+        official_url: policy.officialUrl,
+        last_verified_date: policy.lastVerifiedDate,
+        verification_status: policy.verificationStatus,
+        updated_at: policy.updatedAt,
+      });
+    }
+  },
+
+  async savePolicyCheck(check: PolicyCheckRecord, mode: AuthMode, userId?: string): Promise<void> {
+    await offlineDb.savePolicyCheck(check);
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('policy_checks').upsert({
+        id: check.id,
+        opportunity_id: check.opportunityId,
+        content_version_id: check.contentVersionId ?? null,
+        is_original_content: check.isOriginalContent,
+        is_source_identified: check.isSourceIdentified,
+        has_copyright_permission: check.hasCopyrightPermission,
+        is_image_legally_usable: check.isImageLegallyUsable,
+        is_music_licensed: check.isMusicLicensed,
+        is_not_misleading: check.isNotMisleading,
+        no_undisclosed_sponsorship: check.noUndisclosedSponsorship,
+        affiliate_links_disclosed: check.affiliateLinksDisclosed,
+        follows_platform_policies: check.followsPlatformPolicies,
+        ai_disclosure_required: check.aiDisclosureRequired,
+        ai_disclosure_added: check.aiDisclosureAdded,
+        policy_status: check.policyStatus,
+        reviewer_notes: check.reviewerNotes,
+        checked_by: userId ?? null,
+        updated_at: check.updatedAt,
       });
     }
   },

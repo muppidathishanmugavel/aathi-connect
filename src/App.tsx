@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Calendar,
   CheckSquare,
   Download,
   FilePlus2,
+  Film,
   FolderKanban,
   Hash,
   Image as ImageIcon,
@@ -10,24 +12,34 @@ import {
   LayoutDashboard,
   LogOut,
   MapPin,
+  Scale,
+  Send,
   Settings,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { ContentCalendarView } from './components/ContentCalendarView';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { ContentReviewView } from './components/ContentReviewView';
 import { DashboardView } from './components/DashboardView';
 import { HashtagExplorerView } from './components/HashtagExplorerView';
 import { LocationManagerView } from './components/LocationManagerView';
 import { OpportunityFormView } from './components/OpportunityFormView';
+import { PolicyComplianceView } from './components/PolicyComplianceView';
 import { PosterStudioView } from './components/PosterStudioView';
+import { PublishingCentreView } from './components/PublishingCentreView';
 import { SettingsRoadmapView } from './components/SettingsRoadmapView';
 import { TranslationCentreView } from './components/TranslationCentreView';
+import { VideoStudioView } from './components/VideoStudioView';
 import { AATHI_PROFILES, UI_COPY } from './data/uiStrings';
 import { generateContentWithFallback } from './lib/contentGenerator';
 import { offlineDb } from './lib/offlineDb';
-import { storageService } from './lib/storageService';
+import {
+  DEFAULT_POLICY_REFERENCES,
+  DEFAULT_SOCIAL_ACCOUNTS,
+  storageService,
+} from './lib/storageService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
   ApprovalRecord,
@@ -35,9 +47,15 @@ import type {
   ContentVersion,
   LanguageCode,
   Opportunity,
+  PlatformPolicyRef,
+  PolicyCheckRecord,
   PosterProject,
+  PublishingJob,
+  PublishingLog,
+  SocialAccount,
   UILanguage,
   UsageStats,
+  VideoProject,
 } from './types/studio';
 
 type ActiveTab =
@@ -48,6 +66,10 @@ type ActiveTab =
   | 'hashtags'
   | 'review'
   | 'poster'
+  | 'videos'
+  | 'publishing'
+  | 'calendar'
+  | 'policy'
   | 'library'
   | 'settings';
 
@@ -67,11 +89,20 @@ export function App() {
   const [contentVersions, setContentVersions] = useState<ContentVersion[]>([]);
   const [posters, setPosters] = useState<PosterProject[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
+  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>(DEFAULT_SOCIAL_ACCOUNTS);
+  const [publishingJobs, setPublishingJobs] = useState<PublishingJob[]>([]);
+  const [publishingLogs, setPublishingLogs] = useState<PublishingLog[]>([]);
+  const [videoProjects, setVideoProjects] = useState<VideoProject[]>([]);
+  const [platformPolicies, setPlatformPolicies] =
+    useState<PlatformPolicyRef[]>(DEFAULT_POLICY_REFERENCES);
+  const [policyChecks, setPolicyChecks] = useState<PolicyCheckRecord[]>([]);
+
   const [usage, setUsage] = useState<UsageStats>({
     templateGenerations: 0,
     aiGenerations: 0,
     postersExported: 0,
     documentsParsed: 0,
+    videosExported: 0,
     lastUpdated: '',
   });
 
@@ -106,6 +137,12 @@ export function App() {
       setContentVersions(res.contentVersions);
       setPosters(res.posters);
       setApprovals(res.approvals);
+      setSocialAccounts(res.socialAccounts);
+      setPublishingJobs(res.publishingJobs);
+      setPublishingLogs(res.publishingLogs);
+      setVideoProjects(res.videoProjects);
+      setPlatformPolicies(res.platformPolicies);
+      setPolicyChecks(res.policyChecks);
       setUsage(res.usage);
       if (res.syncNote) setGlobalNotice(res.syncNote);
     });
@@ -239,6 +276,7 @@ export function App() {
       const updatedVer: ContentVersion = {
         ...targetVer,
         status: nextStatus,
+        manuallyReviewed: decision === 'approved' ? true : targetVer.manuallyReviewed,
         translationConfidence: decision === 'approved' ? 'verified' : targetVer.translationConfidence,
         updatedAt: new Date().toISOString(),
       };
@@ -275,8 +313,54 @@ export function App() {
     }
   }
 
-  async function handleRecordExport() {
-    await handleBumpUsage('postersExported');
+  async function handleSaveSocialAccount(acc: SocialAccount) {
+    if (!session) return;
+    await storageService.saveSocialAccount(acc, session.mode, session.userId);
+    setSocialAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)));
+  }
+
+  async function handleSavePublishingJob(job: PublishingJob) {
+    if (!session) return;
+    await storageService.savePublishingJob(job, session.mode);
+    setPublishingJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+  }
+
+  async function handleDeletePublishingJob(id: string) {
+    if (!session) return;
+    await storageService.deletePublishingJob(id, session.mode);
+    setPublishingJobs((prev) => prev.filter((j) => j.id !== id));
+  }
+
+  async function handleAddPublishingLog(action: string, details: string, jobId?: string) {
+    if (!session) return;
+    const log: PublishingLog = {
+      id: crypto.randomUUID(),
+      publishingJobId: jobId,
+      actorLabel: session.email,
+      action,
+      details,
+      createdAt: new Date().toISOString(),
+    };
+    await storageService.savePublishingLog(log, session.mode, session.userId);
+    setPublishingLogs((prev) => [log, ...prev]);
+  }
+
+  async function handleSaveVideoProject(project: VideoProject) {
+    if (!session) return;
+    await storageService.saveVideoProject(project, session.mode);
+    setVideoProjects((prev) => [project, ...prev.filter((v) => v.id !== project.id)]);
+  }
+
+  async function handleSavePolicyCheck(record: PolicyCheckRecord) {
+    if (!session) return;
+    await storageService.savePolicyCheck(record, session.mode, session.userId);
+    setPolicyChecks((prev) => [record, ...prev.filter((c) => c.id !== record.id)]);
+  }
+
+  async function handleSavePlatformPolicy(policy: PlatformPolicyRef) {
+    if (!session) return;
+    await storageService.savePlatformPolicy(policy, session.mode);
+    setPlatformPolicies((prev) => prev.map((p) => (p.id === policy.id ? policy : p)));
   }
 
   async function handleDeleteOpportunity(id: string) {
@@ -302,10 +386,14 @@ export function App() {
     { id: 'dashboard', label: copy.nav.dashboard, icon: LayoutDashboard },
     { id: 'create', label: copy.nav.create, icon: FilePlus2 },
     { id: 'translations', label: copy.nav.translations, icon: Languages },
-    { id: 'locations', label: copy.nav.locations, icon: MapPin },
-    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
-    { id: 'review', label: copy.nav.contentReview, icon: CheckSquare },
     { id: 'poster', label: copy.nav.posterStudio, icon: ImageIcon },
+    { id: 'videos', label: copy.nav.videoStudio, icon: Film },
+    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
+    { id: 'locations', label: copy.nav.locations, icon: MapPin },
+    { id: 'publishing', label: copy.nav.publishing, icon: Send },
+    { id: 'calendar', label: copy.nav.calendar, icon: Calendar },
+    { id: 'policy', label: copy.nav.policy, icon: Scale },
+    { id: 'review', label: copy.nav.contentReview, icon: CheckSquare },
     { id: 'library', label: copy.nav.library, icon: FolderKanban },
     { id: 'settings', label: copy.nav.settings, icon: Settings },
   ];
@@ -328,7 +416,7 @@ export function App() {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -340,7 +428,7 @@ export function App() {
                   if (item.id === 'create') setEditingOpportunity(undefined);
                   setActiveTab(item.id);
                 }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
                   active
                     ? 'bg-teal-700 text-white shadow-sm'
                     : 'text-teal-100/80 hover:bg-teal-900/70 hover:text-white'
@@ -353,8 +441,8 @@ export function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-teal-900 space-y-2.5 text-[11px]">
-          <div className="bg-teal-900/60 rounded-xl p-2.5 text-teal-100">
+        <div className="p-3 border-t border-teal-900 space-y-2 text-[11px]">
+          <div className="bg-teal-900/60 rounded-xl p-2 text-teal-100">
             {copy.noAutoPublishNotice}
           </div>
           <button
@@ -537,7 +625,72 @@ export function App() {
               onSavePoster={handleSavePoster}
               onSaveVersion={handleSaveVersion}
               onBumpAiUsage={() => handleBumpUsage('aiGenerations')}
-              onRecordExport={handleRecordExport}
+              onRecordExport={() => handleBumpUsage('postersExported')}
+            />
+          )}
+
+          {activeTab === 'videos' && (
+            <VideoStudioView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              videoProjects={videoProjects}
+              selectedOpportunityId={selectedOppId}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSaveVideoProject={handleSaveVideoProject}
+              onRecordVideoExport={() => handleBumpUsage('videosExported')}
+            />
+          )}
+
+          {activeTab === 'publishing' && (
+            <PublishingCentreView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              posters={posters}
+              socialAccounts={socialAccounts}
+              publishingJobs={publishingJobs}
+              publishingLogs={publishingLogs}
+              selectedOpportunityId={selectedOppId}
+              isOnline={isOnline}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSaveSocialAccount={handleSaveSocialAccount}
+              onSavePublishingJob={handleSavePublishingJob}
+              onDeletePublishingJob={handleDeletePublishingJob}
+              onAddLog={handleAddPublishingLog}
+            />
+          )}
+
+          {activeTab === 'calendar' && (
+            <ContentCalendarView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              publishingJobs={publishingJobs}
+              onOpenReview={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('review');
+              }}
+              onOpenPublishing={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('publishing');
+              }}
+            />
+          )}
+
+          {activeTab === 'policy' && (
+            <PolicyComplianceView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              posters={posters}
+              publishingJobs={publishingJobs}
+              platformPolicies={platformPolicies}
+              policyChecks={policyChecks}
+              reviewerEmail={session.email}
+              selectedOpportunityId={selectedOppId}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSavePolicyCheck={handleSavePolicyCheck}
+              onSavePlatformPolicy={handleSavePlatformPolicy}
             />
           )}
 
@@ -590,7 +743,7 @@ export function App() {
                 if (item.id === 'create') setEditingOpportunity(undefined);
                 setActiveTab(item.id);
               }}
-              className={`flex-none min-w-[72px] flex flex-col items-center justify-center py-2 px-2 text-[10px] font-semibold ${
+              className={`flex-none min-w-[74px] flex flex-col items-center justify-center py-2 px-2 text-[10px] font-semibold ${
                 active ? 'text-teal-700 bg-teal-50/60' : 'text-slate-500'
               }`}
             >
