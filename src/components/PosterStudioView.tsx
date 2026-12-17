@@ -8,9 +8,11 @@ import {
   Palette,
   RefreshCw,
   Save,
+  Sparkles,
 } from 'lucide-react';
 import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
 import { AATHI_PROFILES } from '../data/uiStrings';
+import { translateContentWithGemini } from '../lib/contentGenerator';
 import {
   POSTER_FORMATS,
   POSTER_STYLES,
@@ -36,6 +38,8 @@ interface PosterStudioViewProps {
   selectedOpportunityId?: string;
   initialLang?: LanguageCode;
   onSavePoster: (poster: PosterProject, dims: { w: number; h: number }) => Promise<void>;
+  onSaveVersion: (version: ContentVersion) => Promise<void>;
+  onBumpAiUsage: () => Promise<void>;
   onRecordExport: () => Promise<void>;
 }
 
@@ -46,6 +50,8 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   selectedOpportunityId,
   initialLang = 'en',
   onSavePoster,
+  onSaveVersion,
+  onBumpAiUsage,
   onRecordExport,
 }) => {
   const [oppId, setOppId] = useState<string>(
@@ -57,6 +63,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   const [poster, setPoster] = useState<PosterProject | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string>('headline');
   const [exporting, setExporting] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +105,11 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
           p.languageCode === lang &&
           p.formatKey === formatKey,
       );
-      if (existing) {
+      const existingIsFresh =
+        existing &&
+        (!activeVersion || existing.updatedAt >= activeVersion.updatedAt);
+
+      if (existingIsFresh && existing) {
         if (!cancelled) {
           setPoster(existing);
           setStyleId(existing.style);
@@ -110,9 +121,11 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         activeVersion,
         lang,
         formatKey,
-        styleIdRef.current,
+        existing?.style ?? styleIdRef.current,
       );
-      if (!cancelled) setPoster(built);
+      if (!cancelled) {
+        setPoster(existing ? { ...built, id: existing.id } : built);
+      }
     }
     syncPosterForSelection();
     return () => {
@@ -134,6 +147,50 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
       ...built,
       id: prev?.id ?? built.id,
     }));
+  }
+
+  async function translatePosterWithGemini() {
+    if (!activeOpp) return;
+    const sourceVer =
+      contentVersions.find(
+        (v) => v.opportunityId === activeOpp.id && v.languageCode === activeOpp.sourceLanguage,
+      ) ??
+      contentVersions.find((v) => v.opportunityId === activeOpp.id) ??
+      null;
+
+    if (!sourceVer) {
+      setNotice('Please click GENERATE CONTENT on this opportunity first.');
+      return;
+    }
+
+    setTranslating(true);
+    setNotice(`Translating poster content into ${getLanguageMeta(lang).nameEn} with Gemini AI…`);
+    try {
+      const res = await translateContentWithGemini(activeOpp, sourceVer, lang);
+      const existingVer = contentVersions.find(
+        (v) => v.opportunityId === activeOpp.id && v.languageCode === lang,
+      );
+      const savedVer: ContentVersion = existingVer
+        ? { ...res.version, id: existingVer.id, createdAt: existingVer.createdAt }
+        : res.version;
+      await onSaveVersion(savedVer);
+      if (res.usedAi) await onBumpAiUsage();
+
+      const built = await createDefaultPosterProject(
+        activeOpp,
+        savedVer,
+        lang,
+        formatKey,
+        styleId,
+      );
+      setPoster((prev) => ({
+        ...built,
+        id: prev?.id ?? built.id,
+      }));
+      setNotice(res.note);
+    } finally {
+      setTranslating(false);
+    }
   }
 
   function updateElement(id: string, patch: Partial<PosterElement>) {
@@ -321,11 +378,16 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
             onChange={(e) => setLang(e.target.value as LanguageCode)}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
           >
-            {ALL_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.nameEn} ({l.nameNative})
-              </option>
-            ))}
+            {ALL_LANGUAGES.map((l) => {
+              const hasVer = contentVersions.some(
+                (v) => v.opportunityId === activeOpp.id && v.languageCode === l.code,
+              );
+              return (
+                <option key={l.code} value={l.code}>
+                  {l.nameEn} ({l.nameNative}){hasVer ? ' ✓ Ready' : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -357,6 +419,48 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
               </option>
             ))}
           </select>
+        </div>
+      </div>
+
+      {/* Translation Status & Sync Bar */}
+      <div
+        className={`rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+          activeVersion && activeVersion.translationConfidence !== 'incomplete'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+            : 'bg-amber-50 border-amber-200 text-amber-950'
+        }`}
+      >
+        <div>
+          {activeVersion && activeVersion.translationConfidence !== 'incomplete' ? (
+            <p>
+              <strong>{getLanguageMeta(lang).nameEn}</strong> content loaded ({activeVersion.generationMode === 'ai' ? 'Gemini AI' : 'Template / Manual'}). Click <strong>Sync Latest Text</strong> if you edited it in Translation Centre.
+            </p>
+          ) : (
+            <p>
+              No <strong>{getLanguageMeta(lang).nameEn}</strong> translation exists for this opportunity yet — poster text is showing the source language until translated.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {activeVersion && (
+            <button
+              type="button"
+              onClick={() => rebuildTemplate(styleId)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Sync Latest Text
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={translating}
+            onClick={translatePosterWithGemini}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            {translating ? 'Translating…' : `Translate Poster to ${getLanguageMeta(lang).nameEn} (Gemini AI)`}
+          </button>
         </div>
       </div>
 

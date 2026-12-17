@@ -527,6 +527,7 @@ export function App() {
 
           {activeTab === 'poster' && (
             <PosterStudioView
+              key={`${selectedOppId ?? 'first'}-${posterInitialLang}`}
               uiLang={uiLang}
               opportunities={opportunities}
               contentVersions={contentVersions}
@@ -534,6 +535,8 @@ export function App() {
               selectedOpportunityId={selectedOppId}
               initialLang={posterInitialLang}
               onSavePoster={handleSavePoster}
+              onSaveVersion={handleSaveVersion}
+              onBumpAiUsage={() => handleBumpUsage('aiGenerations')}
               onRecordExport={handleRecordExport}
             />
           )}
