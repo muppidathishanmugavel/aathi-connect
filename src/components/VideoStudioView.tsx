@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Download,
@@ -18,6 +18,7 @@ import {
   getSupportedVideoMimeType,
   previewWebSpeech,
   renderSlideshowVideoInBrowser,
+  type AmbientPreset,
   type VideoRenderSlide,
 } from '../lib/videoStudio';
 import type {
@@ -65,18 +66,46 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [slide1HeadlineEdit, setSlide1HeadlineEdit] = useState('');
   const [slide1BodyEdit, setSlide1BodyEdit] = useState('');
 
-  // Audio track states (merged into video export!)
-  const [includeAmbientMusic, setIncludeAmbientMusic] = useState(true);
+  // Audio & Manual Voiceover controls
+  const [ambientPreset, setAmbientPreset] = useState<AmbientPreset>('none');
   const [voiceoverBlob, setVoiceoverBlob] = useState<Blob | null>(null);
   const [voiceoverUrl, setVoiceoverUrl] = useState<string | null>(null);
   const [voiceoverName, setVoiceoverName] = useState<string | null>(null);
   const [recordingMic, setRecordingMic] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
   const micRecorderRef = useRef<MediaRecorder | null>(null);
   const micChunksRef = useRef<BlobPart[]>([]);
+  const micTimerRef = useRef<number | null>(null);
+
+  // System Speech Voices (more voices + speed/pitch tuning)
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceUri, setSelectedVoiceUri] = useState<string>('');
+  const [speechRate, setSpeechRate] = useState(0.95);
+  const [speechPitch, setSpeechPitch] = useState(1.0);
 
   const [rendering, setRendering] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    function loadVoices() {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) {
+        const sorted = [...list].sort((a, b) => {
+          const aInd = a.lang.includes('IN') || a.name.toLowerCase().includes('natural') ? 0 : 1;
+          const bInd = b.lang.includes('IN') || b.name.toLowerCase().includes('natural') ? 0 : 1;
+          return aInd - bInd || a.name.localeCompare(b.name);
+        });
+        setAvailableVoices(sorted);
+      }
+    }
+    loadVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+    };
+  }, []);
 
   const activeVersion = useMemo(
     () =>
@@ -87,8 +116,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   );
 
   const mimeSupport = useMemo(
-    () => getSupportedVideoMimeType(Boolean(voiceoverBlob || includeAmbientMusic)),
-    [voiceoverBlob, includeAmbientMusic],
+    () => getSupportedVideoMimeType(Boolean(voiceoverBlob || ambientPreset !== 'none')),
+    [voiceoverBlob, ambientPreset],
   );
 
   if (!activeOpp) {
@@ -127,10 +156,20 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     setVoiceoverName(null);
   }
 
+  function downloadVoiceoverOnly() {
+    if (!voiceoverUrl || !voiceoverBlob) return;
+    const ext = voiceoverBlob.type.includes('mp4') ? 'm4a' : 'webm';
+    const a = document.createElement('a');
+    a.href = voiceoverUrl;
+    a.download = `aathi-voiceover-${lang}.${ext}`;
+    a.click();
+  }
+
   async function toggleMicRecording() {
     if (recordingMic && micRecorderRef.current) {
       micRecorderRef.current.stop();
       setRecordingMic(false);
+      if (micTimerRef.current) window.clearInterval(micTimerRef.current);
       return;
     }
     try {
@@ -145,16 +184,22 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
         setVoiceoverBlob(blob);
         setVoiceoverUrl(URL.createObjectURL(blob));
-        setVoiceoverName('Recorded Voiceover (Mic)');
+        setVoiceoverName(`Manual Voice Explanation (${recordingSec}s)`);
         for (const t of stream.getTracks()) t.stop();
-        setNotice('Voiceover recorded! Preview below and click Render & Download Video to merge audio + slides.');
+        setNotice(
+          'Manual voiceover recorded! You can download the audio file directly for social media OR merge it into your video below.',
+        );
       };
       micRecorderRef.current = rec;
+      setRecordingSec(0);
+      micTimerRef.current = window.setInterval(() => setRecordingSec((s) => s + 1), 1000);
       rec.start();
       setRecordingMic(true);
-      setNotice('Recording microphone voiceover… Read your script below, then click Stop Recording.');
+      setNotice('Recording your manual explanation… Speak clearly, then click Stop Recording.');
     } catch {
-      setNotice('Microphone access denied or unavailable. You can upload an MP3/WAV file or use Built-in Ambient Audio.');
+      setNotice(
+        'Microphone access denied or unavailable. You can still upload an audio recording (.mp3/.wav/.m4a) below.',
+      );
     }
   }
 
@@ -222,7 +267,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         aspect,
         disclosesAiMedia,
         voiceoverBlob,
-        includeAmbientMusic,
+        ambientPreset,
         onProgress: setProgressPct,
       });
 
@@ -250,7 +295,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       });
       await onRecordVideoExport();
       setNotice(
-        `Exported ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB)${hasAudio ? ' WITH merged audio track!' : ' (silent).'}. Ready for YouTube Studio / Reels.`,
+        `Exported ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB)${hasAudio ? ' WITH audio track!' : ' (silent).'}. Ready to upload to Instagram / YouTube / Facebook.`,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Browser video rendering failed.');
@@ -264,9 +309,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-2.5">
         <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
         <div>
-          <p className="font-bold">Video + Audio Mixing Studio (100% Free Browser Export)</p>
+          <p className="font-bold">Manual Voice Recording + Softer Soundscapes</p>
           <p className="mt-0.5">
-            Browser security prevents capturing &quot;Preview Voiceover&quot; (Web Speech) directly into a video file. To include sound in your downloaded video, use <strong>Record Voiceover (Mic)</strong>, <strong>Upload Audio (MP3/WAV)</strong>, or keep <strong>Built-in Royalty-Free Ambient Music</strong> checked below — our studio merges the audio & slide edits into one playable video!
+            Record your own natural Tamil/English explanation directly below (you can download just the voice file for Reels/WhatsApp OR merge it into the video), upload any audio file, or choose a gentle low-pass filtered background soundscape (set to <strong>None (Silent / Voice Only)</strong> by default so there is zero harsh sound).
           </p>
         </div>
       </div>
@@ -360,11 +405,11 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           </div>
         </div>
 
-        {/* Audio & Voiceover Mixing Panel */}
+        {/* Manual Voiceover Recorder + Soft Background Music Presets */}
         <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 space-y-3">
           <h3 className="text-xs font-bold text-teal-950 flex items-center gap-1.5">
             <Music className="w-4 h-4 text-teal-700" />
-            Audio & Voiceover Track (Merged into Exported Video)
+            Manual Voiceover Studio & Background Audio
           </h3>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -378,12 +423,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               }`}
             >
               <Mic className="w-3.5 h-3.5" />
-              {recordingMic ? 'Stop Recording Voiceover' : 'Record Voiceover (Mic)'}
+              {recordingMic ? `Stop Recording (${recordingSec}s)` : 'Record My Voice Explanation'}
             </button>
 
             <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer">
               <FileAudio className="w-3.5 h-3.5" />
-              Upload Voiceover / Music (MP3, WAV)
+              Upload Audio (MP3, WAV, M4A)
               <input
                 type="file"
                 accept="audio/*"
@@ -392,22 +437,33 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               />
             </label>
 
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer px-2">
-              <input
-                type="checkbox"
-                checked={includeAmbientMusic}
-                onChange={(e) => setIncludeAmbientMusic(e.target.checked)}
-              />
-              <span>Include Royalty-Free Ambient Music Bed</span>
-            </label>
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-semibold text-slate-700">Background Music:</label>
+              <select
+                value={ambientPreset}
+                onChange={(e) => setAmbientPreset(e.target.value as AmbientPreset)}
+                className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs bg-white font-semibold"
+              >
+                <option value="none">None (Voice Only / Silent)</option>
+                <option value="warm_pad">Soft Warm Chord Pad (Filtered)</option>
+                <option value="calm_chime">Calm Minimal Chime</option>
+              </select>
+            </div>
           </div>
 
           {voiceoverUrl && (
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white border border-slate-200 rounded-xl p-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 bg-white border border-slate-200 rounded-xl p-2.5">
               <span className="text-xs font-semibold text-slate-800 shrink-0">
                 🎙 {voiceoverName}
               </span>
               <audio src={voiceoverUrl} controls className="h-8 flex-1" />
+              <button
+                type="button"
+                onClick={downloadVoiceoverOnly}
+                className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-lg bg-teal-50 text-teal-800 hover:bg-teal-100 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Save Audio
+              </button>
               <button
                 type="button"
                 onClick={clearVoiceover}
@@ -419,9 +475,97 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           )}
         </div>
 
+        {/* Browser Voice Preview Picker (Multiple Voices + Rate/Pitch) */}
+        <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-800">
+              Script / Teleprompter & Browser Voice Preview ({availableVoices.length} voices installed on your device)
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  previewWebSpeech({
+                    text: effectiveScript,
+                    langCode: lang,
+                    voiceURI: selectedVoiceUri || undefined,
+                    rate: speechRate,
+                    pitch: speechPitch,
+                  })
+                }
+                className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5" /> Read Script Aloud
+              </button>
+              <button
+                type="button"
+                onClick={() => window.speechSynthesis?.cancel()}
+                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 cursor-pointer"
+              >
+                <Square className="w-3 h-3" /> Stop
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Choose Installed Voice
+              </label>
+              <select
+                value={selectedVoiceUri}
+                onChange={(e) => setSelectedVoiceUri(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+              >
+                <option value="">Auto ({lang}-IN)</option>
+                {availableVoices.map((v) => (
+                  <option key={v.voiceURI} value={v.voiceURI}>
+                    {v.name} ({v.lang})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="space-y-1 font-semibold text-slate-600">
+              Speed: {speechRate.toFixed(2)}x
+              <input
+                type="range"
+                min={0.75}
+                max={1.25}
+                step={0.05}
+                value={speechRate}
+                onChange={(e) => setSpeechRate(Number(e.target.value))}
+                className="w-full"
+              />
+            </label>
+
+            <label className="space-y-1 font-semibold text-slate-600">
+              Pitch / Tone: {speechPitch.toFixed(2)}
+              <input
+                type="range"
+                min={0.8}
+                max={1.2}
+                step={0.05}
+                value={speechPitch}
+                onChange={(e) => setSpeechPitch(Number(e.target.value))}
+                className="w-full"
+              />
+            </label>
+          </div>
+
+          <textarea
+            rows={4}
+            dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
+            style={{ fontFamily: getLanguageMeta(lang).fontFamily }}
+            value={effectiveScript}
+            onChange={(e) => setCustomScript(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+          />
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
           <label className="text-xs font-semibold text-slate-700 space-y-1">
-            Min Slide Duration: {durationSec}s (auto-extends if voiceover is longer)
+            Min Slide Duration: {durationSec}s (auto-extends to fit voiceover)
             <input
               type="range"
               min={2}
@@ -452,38 +596,6 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
             />
           </label>
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between mb-1">
-            <label className="text-xs font-bold text-slate-800">
-              Script / Reading Guide & Subtitles ({getLanguageMeta(lang).nameEn})
-            </label>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => previewWebSpeech(effectiveScript, lang)}
-                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
-              >
-                <Volume2 className="w-3.5 h-3.5" /> Read Aloud (Browser)
-              </button>
-              <button
-                type="button"
-                onClick={() => window.speechSynthesis?.cancel()}
-                className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer"
-              >
-                <Square className="w-3 h-3" /> Stop
-              </button>
-            </div>
-          </div>
-          <textarea
-            rows={4}
-            dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
-            style={{ fontFamily: getLanguageMeta(lang).fontFamily }}
-            value={effectiveScript}
-            onChange={(e) => setCustomScript(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-          />
         </div>
 
         <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -527,7 +639,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               ? `Rendering ${progressPct}%…`
               : mode === 'text_only'
                 ? 'Download Text Announcement'
-                : `Merge & Download Video + Sound (${mimeSupport.ext.toUpperCase()})`}
+                : `Merge & Download Video (${mimeSupport.ext.toUpperCase()})`}
           </button>
 
           {presenterPhotoUrl && (

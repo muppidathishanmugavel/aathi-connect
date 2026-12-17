@@ -9,6 +9,8 @@ export interface VideoRenderSlide {
   imageDataUrl?: string;
 }
 
+export type AmbientPreset = 'none' | 'warm_pad' | 'calm_chime';
+
 function wrapCanvasText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -85,27 +87,77 @@ export function getSupportedVideoMimeType(withAudio = true): {
   return { mimeType: '', ext: 'webm' };
 }
 
-function startAmbientPad(audioCtx: AudioContext, dest: MediaStreamAudioDestinationNode, totalSec: number) {
+function scheduleAmbientBed(
+  audioCtx: AudioContext,
+  dest: MediaStreamAudioDestinationNode,
+  totalSec: number,
+  preset: AmbientPreset,
+  hasVoiceover: boolean,
+) {
+  if (preset === 'none') return;
+
+  // Low-pass filter removes harsh upper harmonics so background stays soft & warm
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(480, audioCtx.currentTime);
+
   const masterGain = audioCtx.createGain();
-  masterGain.gain.setValueAtTime(0.001, audioCtx.currentTime);
-  masterGain.gain.exponentialRampToValueAtTime(0.09, audioCtx.currentTime + 0.8);
-  masterGain.gain.setValueAtTime(0.09, Math.max(audioCtx.currentTime + 0.9, audioCtx.currentTime + totalSec - 0.8));
-  masterGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + totalSec);
+  const targetLevel = hasVoiceover ? 0.028 : 0.048;
+  masterGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+  masterGain.gain.exponentialRampToValueAtTime(targetLevel, audioCtx.currentTime + 1.0);
+  masterGain.gain.setValueAtTime(
+    targetLevel,
+    Math.max(audioCtx.currentTime + 1.1, audioCtx.currentTime + totalSec - 1.0),
+  );
+  masterGain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + totalSec);
+
+  filter.connect(masterGain);
   masterGain.connect(dest);
 
-  // Soft warm C-major pentatonic ambient pad (100% royalty-free synthesized audio)
-  const freqs = [261.63, 329.63, 392.0];
-  const oscs: OscillatorNode[] = [];
-  for (const f of freqs) {
-    const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(f, audioCtx.currentTime);
-    osc.connect(masterGain);
-    osc.start();
-    osc.stop(audioCtx.currentTime + totalSec + 0.1);
-    oscs.push(osc);
+  if (preset === 'warm_pad') {
+    // Soft evolving chord progression (Cadd9 -> Am7 -> Fmaj7 -> G6)
+    const chords = [
+      [130.81, 196.0, 293.66],
+      [110.0, 164.81, 261.63],
+      [174.61, 220.0, 329.63],
+      [196.0, 246.94, 329.63],
+    ];
+    const stepSec = 2.5;
+    for (let t = 0; t < totalSec; t += stepSec) {
+      const chord = chords[Math.floor(t / stepSec) % chords.length];
+      const dur = Math.min(stepSec + 0.4, totalSec - t + 0.2);
+      for (const f of chord) {
+        const osc = audioCtx.createOscillator();
+        const noteGain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(f, audioCtx.currentTime + t);
+        noteGain.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+        noteGain.gain.linearRampToValueAtTime(0.35, audioCtx.currentTime + t + 0.5);
+        noteGain.gain.linearRampToValueAtTime(0.0001, audioCtx.currentTime + t + dur);
+        osc.connect(noteGain);
+        noteGain.connect(filter);
+        osc.start(audioCtx.currentTime + t);
+        osc.stop(audioCtx.currentTime + t + dur + 0.05);
+      }
+    }
+  } else if (preset === 'calm_chime') {
+    const notes = [261.63, 329.63, 392.0, 440.0, 392.0, 329.63];
+    const interval = 1.6;
+    for (let t = 0.2; t < totalSec - 0.5; t += interval) {
+      const freq = notes[Math.floor(t / interval) % notes.length];
+      const osc = audioCtx.createOscillator();
+      const noteGain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime + t);
+      noteGain.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+      noteGain.gain.linearRampToValueAtTime(0.4, audioCtx.currentTime + t + 0.08);
+      noteGain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 1.4);
+      osc.connect(noteGain);
+      noteGain.connect(filter);
+      osc.start(audioCtx.currentTime + t);
+      osc.stop(audioCtx.currentTime + t + 1.45);
+    }
   }
-  return oscs;
 }
 
 export async function renderSlideshowVideoInBrowser(params: {
@@ -116,10 +168,11 @@ export async function renderSlideshowVideoInBrowser(params: {
   aspect: 'landscape' | 'portrait';
   disclosesAiMedia: boolean;
   voiceoverBlob?: Blob | null;
-  includeAmbientMusic?: boolean;
+  ambientPreset?: AmbientPreset;
   onProgress: (pct: number) => void;
 }): Promise<{ blob: Blob; ext: 'mp4' | 'webm'; hasAudio: boolean }> {
-  const wantsAudio = Boolean(params.voiceoverBlob || params.includeAmbientMusic);
+  const preset = params.ambientPreset ?? 'none';
+  const wantsAudio = Boolean(params.voiceoverBlob || preset !== 'none');
   const { mimeType, ext } = getSupportedVideoMimeType(wantsAudio);
   if (!mimeType) {
     throw new Error(
@@ -142,7 +195,6 @@ export async function renderSlideshowVideoInBrowser(params: {
     params.slides.map((s) => (s.imageDataUrl ? loadImage(s.imageDataUrl) : Promise.resolve(null))),
   );
 
-  // Decode optional voiceover audio first so we can match slide duration to audio length
   let audioCtx: AudioContext | null = null;
   let audioDest: MediaStreamAudioDestinationNode | null = null;
   let decodedVoiceBuffer: AudioBuffer | null = null;
@@ -173,9 +225,7 @@ export async function renderSlideshowVideoInBrowser(params: {
       voiceGain.connect(audioDest);
       voiceSrc.start(audioCtx.currentTime + 0.1);
     }
-    if (params.includeAmbientMusic) {
-      startAmbientPad(audioCtx, audioDest, totalSec);
-    }
+    scheduleAmbientBed(audioCtx, audioDest, totalSec, preset, Boolean(decodedVoiceBuffer));
   }
 
   const canvasStream = canvas.captureStream(24);
@@ -283,12 +333,24 @@ export async function renderSlideshowVideoInBrowser(params: {
   return { blob, ext, hasAudio: audioTracks.length > 0 };
 }
 
-export function previewWebSpeech(text: string, langCode: LanguageCode): boolean {
+export function previewWebSpeech(options: {
+  text: string;
+  langCode: LanguageCode;
+  voiceURI?: string;
+  rate?: number;
+  pitch?: number;
+}): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = `${langCode}-IN`;
-  utter.rate = 0.95;
+  const utter = new SpeechSynthesisUtterance(options.text);
+  utter.lang = `${options.langCode}-IN`;
+  utter.rate = options.rate ?? 0.95;
+  utter.pitch = options.pitch ?? 1.0;
+
+  if (options.voiceURI) {
+    const match = window.speechSynthesis.getVoices().find((v) => v.voiceURI === options.voiceURI);
+    if (match) utter.voice = match;
+  }
   window.speechSynthesis.speak(utter);
   return true;
 }
