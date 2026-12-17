@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { Opportunity, SourceDocument } from '../types/studio';
+import { detectLanguageFromText } from '../data/indianLanguages';
+import type { LanguageCode, Opportunity, SourceDocument } from '../types/studio';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -125,18 +126,17 @@ export function extractFactualHintsFromText(rawText: string): {
   urls: string[];
   emails: string[];
   phones: string[];
-  detectedLanguage: 'en' | 'ta';
+  detectedLanguage: LanguageCode;
 } {
   const urlMatches = rawText.match(/https?:\/\/[^\s)>"']+/gi) ?? [];
   const emailMatches = rawText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) ?? [];
   const phoneMatches = rawText.match(/(?:\+91[\s-]?)?[6-9]\d{9}\b/g) ?? [];
-  const tamilCharCount = (rawText.match(/[\u0B80-\u0BFF]/g) ?? []).length;
 
   return {
     urls: Array.from(new Set(urlMatches)),
     emails: Array.from(new Set(emailMatches)),
     phones: Array.from(new Set(phoneMatches)),
-    detectedLanguage: tamilCharCount >= 8 ? 'ta' : 'en',
+    detectedLanguage: detectLanguageFromText(rawText),
   };
 }
 

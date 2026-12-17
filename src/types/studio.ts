@@ -1,5 +1,30 @@
 export type UILanguage = 'en' | 'ta';
 
+export type LanguageCode =
+  | 'en'
+  | 'ta'
+  | 'hi'
+  | 'ml'
+  | 'te'
+  | 'kn'
+  | 'bn'
+  | 'mr'
+  | 'gu'
+  | 'pa'
+  | 'or'
+  | 'as'
+  | 'ur'
+  | 'ks'
+  | 'sd'
+  | 'ne'
+  | 'kok'
+  | 'mai'
+  | 'sa'
+  | 'doi'
+  | 'mni'
+  | 'brx'
+  | 'sat';
+
 export type OpportunityCategory =
   | 'government_scheme'
   | 'internship_apprenticeship'
@@ -54,9 +79,14 @@ export interface Opportunity {
   eligibility: string;
   ageLimit: string;
   qualification: string;
-  locationScope: 'all_india' | 'state' | 'district' | 'city';
+  locationScope: 'all_india' | 'state' | 'district' | 'city' | 'local_area';
   selectedStateCode: string;
+  selectedStateCodes?: string[];
+  selectedDistricts?: string[];
   locationDetails: string;
+  localArea?: string;
+  paidCampaignPlanned?: boolean;
+  paidCampaignNotes?: string;
   importantDates: string;
   applicationDeadline: string;
   contactPerson: string;
@@ -66,9 +96,10 @@ export interface Opportunity {
   benefits: string;
   requiredDocuments: string;
   additionalNotes: string;
-  sourceLanguage: 'en' | 'ta';
+  sourceLanguage: LanguageCode;
   writingStyle: WritingStyle;
-  targetLanguages: ('en' | 'ta')[];
+  targetLanguages: LanguageCode[];
+  manualTrendingKeywords?: string[];
   documents: SourceDocument[];
   missingFields: string[];
   verifiedFactsConfirmed: boolean;
@@ -82,7 +113,7 @@ export type TranslationConfidence = 'verified' | 'needs_review' | 'uncertain' | 
 export interface ContentVersion {
   id: string;
   opportunityId: string;
-  languageCode: 'en' | 'ta';
+  languageCode: LanguageCode;
   locationLabel: string;
   generationMode: 'ai' | 'template' | 'manual';
   writingStyle: WritingStyle;
@@ -106,6 +137,14 @@ export interface ContentVersion {
   manuallyReviewed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HashtagSuggestion {
+  tag: string;
+  group: 'relevant' | 'regional' | 'manual_trending';
+  platform: 'all' | 'instagram' | 'facebook' | 'youtube';
+  relevanceScore: number;
+  note: string;
 }
 
 export type PosterFormatKey =
@@ -172,7 +211,7 @@ export interface PosterProject {
   id: string;
   opportunityId: string;
   contentVersionId?: string;
-  languageCode: 'en' | 'ta';
+  languageCode: LanguageCode;
   formatKey: PosterFormatKey;
   style: PosterDesignStyle;
   palette: PosterPalette;

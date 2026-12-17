@@ -1,6 +1,6 @@
-// Supabase Edge Function: Modular AI Content & Tamil/English Translation Adapter
+// Supabase Edge Function: Modular Gemini AI Content & 23-Language Translation Adapter
 // Secrets live strictly in Supabase Edge Function env vars (never in frontend VITE_*).
-// Deploy with: supabase functions deploy generate-content
+// Deploy: supabase functions deploy generate-content
 // Set secret: supabase secrets set GEMINI_API_KEY=your_key_here
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -10,10 +10,40 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const LANGUAGE_MAP: Record<string, { name: string; script: string; rtl?: boolean }> = {
+  en: { name: 'English', script: 'Latin' },
+  ta: { name: 'Tamil (தமிழ்)', script: 'Tamil' },
+  hi: { name: 'Hindi (हिन्दी)', script: 'Devanagari' },
+  ml: { name: 'Malayalam (മലയാളം)', script: 'Malayalam' },
+  te: { name: 'Telugu (తెలుగు)', script: 'Telugu' },
+  kn: { name: 'Kannada (ಕನ್ನಡ)', script: 'Kannada' },
+  bn: { name: 'Bengali (বাংলা)', script: 'Bengali' },
+  mr: { name: 'Marathi (मराठी)', script: 'Devanagari' },
+  gu: { name: 'Gujarati (ગુજરાતી)', script: 'Gujarati' },
+  pa: { name: 'Punjabi (ਪੰਜਾਬੀ)', script: 'Gurmukhi' },
+  or: { name: 'Odia (ଓଡ଼ିଆ)', script: 'Odia' },
+  as: { name: 'Assamese (অসমীয়া)', script: 'Bengali-Assamese' },
+  ur: { name: 'Urdu (اردو)', script: 'Perso-Arabic', rtl: true },
+  ks: { name: 'Kashmiri (کٲشُر / कॉशुर)', script: 'Perso-Arabic or Devanagari', rtl: true },
+  sd: { name: 'Sindhi (سنڌي / सिन्धी)', script: 'Perso-Arabic or Devanagari', rtl: true },
+  ne: { name: 'Nepali (नेपाली)', script: 'Devanagari' },
+  kok: { name: 'Konkani (कोंकणी)', script: 'Devanagari' },
+  mai: { name: 'Maithili (मैथिली)', script: 'Devanagari' },
+  sa: { name: 'Sanskrit (संस्कृतम्)', script: 'Devanagari' },
+  doi: { name: 'Dogri (डोगरी)', script: 'Devanagari' },
+  mni: { name: 'Manipuri / Meitei (ꯃꯩꯇꯩꯂꯣꯟ)', script: 'Meitei Mayek' },
+  brx: { name: 'Bodo (बड़ो)', script: 'Devanagari' },
+  sat: { name: 'Santali (ᱥᱟᱱᱛᱟᱲᱤ)', script: 'Ol Chiki' },
+};
+
 interface GenerateRequest {
+  mode?: 'generate' | 'translate';
   opportunity: Record<string, unknown>;
-  targetLanguage: 'en' | 'ta';
-  writingStyle: string;
+  sourceContent?: Record<string, unknown>;
+  sourceLanguage?: string;
+  targetLanguage: string;
+  writingStyle?: string;
+  locationLabel?: string;
 }
 
 Deno.serve(async (req) => {
@@ -44,7 +74,6 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Verify admin role in profiles table
     const { data: profile } = await supabase
       .from('profiles')
       .select('role, is_active')
@@ -63,7 +92,7 @@ Deno.serve(async (req) => {
       return new Response(
         JSON.stringify({
           error: 'AI_PROVIDER_NOT_CONFIGURED',
-          message: 'Server-side GEMINI_API_KEY is not configured. Use built-in template mode.',
+          message: 'Server-side GEMINI_API_KEY is not configured in Supabase Secrets.',
         }),
         {
           status: 503,
@@ -73,37 +102,39 @@ Deno.serve(async (req) => {
     }
 
     const body = (await req.json()) as GenerateRequest;
-    const { opportunity, targetLanguage, writingStyle } = body;
+    const targetCode = body.targetLanguage || 'en';
+    const targetMeta = LANGUAGE_MAP[targetCode] ?? { name: targetCode, script: 'Unicode' };
+    const mode = body.mode ?? 'generate';
+    const writingStyle = body.writingStyle ?? 'professional';
+    const locationLabel = body.locationLabel ?? 'India';
+    const modelName = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.0-flash';
 
-    const systemPrompt = `You are a factual Indian public-interest information editor for Aathi Connect Studio.
-STRICT RULES:
-1. Never invent missing dates, fees, eligibility, phone numbers, or URLs. If something is missing, omit it or mark it "[Verify with official source]".
-2. Preserve official organisation names, scheme names, URLs, phone numbers, and dates accurately.
-3. Avoid clickbait, fake urgency, or exaggerated claims.
-4. Target language: ${targetLanguage === 'ta' ? 'Tamil (தமிழ் - clear, natural Unicode Tamil)' : 'English (clear Indian public-service English)'}.
-5. Writing style: ${writingStyle}.
-Return strict JSON with keys:
-short_headline, detailed_post, instagram_caption, facebook_description, youtube_title, youtube_description, whatsapp_message, telegram_message, dates_eligibility_summary, call_to_action, hashtags (array of strings), seo_keywords (array of strings), short_poster_text, website_blog_article, quality_warning (string or null).`;
+    const sharedRules = `STRICT FACTUAL & MULTILINGUAL RULES:
+1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. If missing, state clearly to verify on the official notification.
+2. PRESERVE verbatim: all URLs, email addresses, mobile numbers, dates, fees/amounts, official organisation names, and official scheme names. Do NOT translate URLs or distort official organisation/scheme names.
+3. Avoid clickbait, exaggerated claims, fake urgency, or unverified promises.
+4. Target Language: ${targetMeta.name} using proper Unicode ${targetMeta.script} script${targetMeta.rtl ? ' (Right-to-Left)' : ''}.
+5. Target Audience Region: ${locationLabel}.
+6. Writing Style: ${writingStyle}.
+7. If you are uncertain about regional idiomatic accuracy (especially for lower-resource Indian languages like Santali, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sindhi), set "translation_confidence" to "uncertain" or "needs_review" and explain in "quality_warning".
+Return STRICT JSON with exact keys:
+short_headline, detailed_post, instagram_caption, facebook_description, youtube_title, youtube_description, whatsapp_message, telegram_message, dates_eligibility_summary, call_to_action, hashtags (array of 5-8 strings), seo_keywords (array of 5-8 strings), short_poster_text, website_blog_article, translation_confidence ("high" | "needs_review" | "uncertain"), quality_warning (string or null).`;
+
+    const promptText =
+      mode === 'translate' && body.sourceContent
+        ? `${sharedRules}\n\nTASK: Translate and naturally localize the following verified source content from "${body.sourceLanguage ?? 'en'}" into "${targetMeta.name}" while preserving every factual detail, URL, phone number, and date.\n\nOpportunity Reference:\n${JSON.stringify(body.opportunity, null, 2)}\n\nSource Content JSON:\n${JSON.stringify(body.sourceContent, null, 2)}`
+        : `${sharedRules}\n\nTASK: Convert the following verified opportunity record into platform-ready content in "${targetMeta.name}".\n\nOpportunity JSON:\n${JSON.stringify(body.opportunity, null, 2)}`;
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${geminiKey}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `${systemPrompt}\n\nOpportunity JSON:\n${JSON.stringify(opportunity, null, 2)}`,
-                },
-              ],
-            },
-          ],
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
           generationConfig: {
             responseMimeType: 'application/json',
-            temperature: 0.3,
+            temperature: 0.25,
           },
         }),
       },
@@ -112,9 +143,13 @@ short_headline, detailed_post, instagram_caption, facebook_description, youtube_
     if (!response.ok) {
       const errText = await response.text();
       return new Response(
-        JSON.stringify({ error: 'UPSTREAM_AI_ERROR', status: response.status, detail: errText }),
+        JSON.stringify({
+          error: response.status === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
+          status: response.status,
+          detail: errText,
+        }),
         {
-          status: 502,
+          status: response.status === 429 ? 429 : 502,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         },
       );
@@ -124,10 +159,17 @@ short_headline, detailed_post, instagram_caption, facebook_description, youtube_
     const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
     const parsed = JSON.parse(rawText);
 
-    return new Response(JSON.stringify({ provider: 'gemini-free-tier', data: parsed }), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({
+        provider: `gemini:${modelName}`,
+        targetLanguage: targetCode,
+        data: parsed,
+      }),
+      {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      },
+    );
   } catch (err) {
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Unknown error' }),

@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Save,
 } from 'lucide-react';
+import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
+import { AATHI_PROFILES } from '../data/uiStrings';
 import {
   POSTER_FORMATS,
   POSTER_STYLES,
@@ -17,6 +19,7 @@ import {
 } from '../lib/posterEngine';
 import type {
   ContentVersion,
+  LanguageCode,
   Opportunity,
   PosterDesignStyle,
   PosterElement,
@@ -31,7 +34,7 @@ interface PosterStudioViewProps {
   contentVersions: ContentVersion[];
   posters: PosterProject[];
   selectedOpportunityId?: string;
-  initialLang?: 'en' | 'ta';
+  initialLang?: LanguageCode;
   onSavePoster: (poster: PosterProject, dims: { w: number; h: number }) => Promise<void>;
   onRecordExport: () => Promise<void>;
 }
@@ -48,7 +51,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   const [oppId, setOppId] = useState<string>(
     selectedOpportunityId || opportunities[0]?.id || '',
   );
-  const [lang, setLang] = useState<'en' | 'ta'>(initialLang);
+  const [lang, setLang] = useState<LanguageCode>(initialLang);
   const [formatKey, setFormatKey] = useState<PosterFormatKey>('instagram_portrait');
   const [styleId, setStyleId] = useState<PosterDesignStyle>('modern');
   const [poster, setPoster] = useState<PosterProject | null>(null);
@@ -177,6 +180,37 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     dragStateRef.current = null;
   }
 
+  function addOfficialLogo() {
+    if (!poster) return;
+    const existing = poster.elements.find((e) => e.kind === 'uploaded_logo');
+    if (existing) {
+      updateElement(existing.id, { imageDataUrl: AATHI_PROFILES.logoPath, visible: true });
+      setSelectedElementId(existing.id);
+    } else {
+      const newEl: PosterElement = {
+        id: `uploaded_logo_${Date.now()}`,
+        kind: 'uploaded_logo',
+        label: 'Aathi Connect Logo',
+        xPct: 76,
+        yPct: 4,
+        widthPct: 18,
+        heightPct: 14,
+        imageDataUrl: AATHI_PROFILES.logoPath,
+        visible: true,
+      };
+      setPoster((prev) =>
+        prev
+          ? {
+              ...prev,
+              elements: [...prev.elements, newEl],
+              updatedAt: new Date().toISOString(),
+            }
+          : prev,
+      );
+      setSelectedElementId(newEl.id);
+    }
+  }
+
   function handleImageUpload(kind: 'uploaded_logo' | 'uploaded_photo', file: File | undefined) {
     if (!file || !poster) return;
     const reader = new FileReader();
@@ -279,23 +313,20 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         </div>
 
         <div>
-          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Poster Language</label>
-          <div className="flex gap-2">
-            {(['en', 'ta'] as const).map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => setLang(code)}
-                className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                  lang === code
-                    ? 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-white text-slate-700 border-slate-300'
-                }`}
-              >
-                {code === 'en' ? 'English' : 'தமிழ்'}
-              </button>
+          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+            Poster Language (All 23 Languages)
+          </label>
+          <select
+            value={lang}
+            onChange={(e) => setLang(e.target.value as LanguageCode)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
+          >
+            {ALL_LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nameEn} ({l.nameNative})
+              </option>
             ))}
-          </div>
+          </select>
         </div>
 
         <div>
@@ -355,6 +386,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
 
           <div
             ref={canvasRef}
+            dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onClick={() => setSelectedElementId('')}
@@ -362,7 +394,7 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
               width: `${previewMaxWidth}px`,
               height: `${Math.round(dims.height * previewScale)}px`,
               backgroundColor: poster.palette.background,
-              fontFamily: lang === 'ta' ? '"Noto Sans Tamil", "Noto Sans", sans-serif' : '"Noto Sans", sans-serif',
+              fontFamily: getLanguageMeta(lang).fontFamily,
             }}
             className="relative shadow-xl overflow-hidden select-none touch-none border border-slate-300 shrink-0"
           >
@@ -488,6 +520,14 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={addOfficialLogo}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 cursor-pointer"
+              >
+                <img src={AATHI_PROFILES.logoPath} alt="Aathi Connect" className="w-4 h-4 rounded-full object-cover" />
+                Add Aathi Logo
+              </button>
               <label className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer">
                 <ImagePlus className="w-3.5 h-3.5" />
                 Upload Logo
@@ -550,15 +590,15 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
               {!selectedEl.imageDataUrl && (
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Text (Editable Unicode / Tamil / English)
+                    Text (Editable Unicode / Multilingual)
                   </label>
                   <textarea
                     rows={3}
+                    dir={getLanguageMeta(lang).isRtl ? 'rtl' : 'ltr'}
+                    style={{ fontFamily: getLanguageMeta(lang).fontFamily }}
                     value={selectedEl.text ?? ''}
                     onChange={(e) => updateElement(selectedEl.id, { text: e.target.value })}
-                    className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-xs ${
-                      lang === 'ta' ? 'font-tamil' : ''
-                    }`}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
               )}

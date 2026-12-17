@@ -1,4 +1,16 @@
-import type { OpportunityCategory, UILanguage, WorkflowStatus, WritingStyle } from '../types/studio';
+import type { OpportunityCategory, UILanguage, WritingStyle } from '../types/studio';
+
+export const AATHI_PROFILES = {
+  logoPath: '/aathi-logo.jpg',
+  instagramUrl: 'https://www.instagram.com/aathi_connect/',
+  instagramHandle: '@aathi_connect',
+  facebookUrl: 'https://www.facebook.com/profile.php?id=61569717320633',
+  facebookName: 'Aathi Connect',
+  youtubeUrl: 'https://www.youtube.com/channel/UC7yzTv1ccycn4VC_SKquoCw',
+  youtubeHandle: '@aathiconnect',
+  telegramUrl: 'https://t.me/aathisidea',
+  telegramHandle: 't.me/aathisidea',
+};
 
 export const CATEGORY_LABELS: Record<OpportunityCategory, { en: string; ta: string }> = {
   government_scheme: { en: 'Government Scheme / Announcement', ta: 'அரசு திட்டம் / அறிவிப்பு' },
@@ -21,10 +33,10 @@ export const WRITING_STYLE_LABELS: Record<WritingStyle, { en: string; ta: string
   urgent_factual: { en: 'Urgent Announcement (Factual Only)', ta: 'அவசர அறிவிப்பு (உண்மை மட்டும்)' },
 };
 
-export const STATUS_LABELS: Record<WorkflowStatus, { en: string; ta: string; badgeClass: string }> = {
+export const STATUS_LABELS: Record<string, { en: string; ta: string; badgeClass: string }> = {
   draft: { en: 'Draft', ta: 'வரைவு', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
   ai_generated: { en: 'Content Generated', ta: 'உள்ளடக்கம் தயார்', badgeClass: 'bg-sky-50 text-sky-700 border-sky-200' },
-  translation_pending: { en: 'Review Needed', ta: 'மறுஆய்வு தேவை', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' },
+  translation_pending: { en: 'Translation Review Needed', ta: 'மொழிபெயர்ப்பு ஆய்வு தேவை', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' },
   poster_ready: { en: 'Poster Ready', ta: 'சுவரொட்டி தயார்', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' },
   awaiting_approval: { en: 'Awaiting Approval', ta: 'ஒப்புதலுக்கு காத்திருப்பு', badgeClass: 'bg-orange-50 text-orange-800 border-orange-200' },
   approved: { en: 'Approved', ta: 'அங்கீகரிக்கப்பட்டது', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
@@ -42,6 +54,9 @@ export const UI_COPY: Record<
     nav: {
       dashboard: string;
       create: string;
+      translations: string;
+      locations: string;
+      hashtags: string;
       contentReview: string;
       posterStudio: string;
       library: string;
@@ -62,6 +77,9 @@ export const UI_COPY: Record<
     nav: {
       dashboard: 'Dashboard',
       create: 'Create Opportunity',
+      translations: 'Translation Centre',
+      locations: 'Location Manager',
+      hashtags: 'Hashtag Explorer',
       contentReview: 'Content & Preview',
       posterStudio: 'Poster Studio',
       library: 'Content Library',
@@ -81,6 +99,9 @@ export const UI_COPY: Record<
     nav: {
       dashboard: 'முகப்பு',
       create: 'புதிய தகவல்',
+      translations: 'மொழிபெயர்ப்பு மையம்',
+      locations: 'இடம் & மாவட்டங்கள்',
+      hashtags: 'ஹேஷ்டேக் தேடல்',
       contentReview: 'உள்ளடக்கம் & ஒப்புதல்',
       posterStudio: 'சுவரொட்டி வடிவமைப்பு',
       library: 'உள்ளடக்க நூலகம்',

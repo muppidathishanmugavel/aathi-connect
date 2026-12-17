@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Cloud, HardDrive, Info, Search, Shield } from 'lucide-react';
+import { CheckCircle2, Cloud, ExternalLink, HardDrive, Info, Search, Shield, Sparkles } from 'lucide-react';
 import { ALL_LANGUAGES } from '../data/indianLanguages';
+import { AATHI_PROFILES } from '../data/uiStrings';
 import { isSupabaseConfigured } from '../lib/supabase';
 import type { AuthSession, UILanguage, UsageStats } from '../types/studio';
 
@@ -16,7 +17,7 @@ interface SettingsRoadmapViewProps {
 
 const ROADMAP = [
   {
-    phase: 'Phase 1 (Current — Active)',
+    phase: 'Phase 1 (Completed — Active)',
     status: 'active',
     items: [
       'Installable mobile-first PWA with offline IndexedDB cache',
@@ -28,13 +29,14 @@ const ROADMAP = [
     ],
   },
   {
-    phase: 'Phase 2 — Multilingual & District Expansion',
-    status: 'planned',
+    phase: 'Phase 2 (Completed — Active)',
+    status: 'active',
     items: [
-      'All 22 scheduled Indian languages + RTL Urdu/Kashmiri/Sindhi rendering',
-      'Full District / City / Local Area directory & location-language matrix',
-      'Modular translation confidence scoring & side-by-side translation review',
-      'Hashtag recommendation engine with manual trend overrides',
+      'All 22 scheduled Indian languages + English with RTL Urdu/Kashmiri/Sindhi & Noto fonts',
+      'Translation Centre with Gemini AI batch translation & side-by-side manual review',
+      'Location & District Manager (India → State/UT → District → City/Local Area)',
+      'Smart Hashtag Explorer (Relevant, Regional, Manual Topics — no fake trend data)',
+      'Official Aathi Connect logo & social profile quick-links integrated',
     ],
   },
   {
@@ -154,15 +156,86 @@ export const SettingsRoadmapView: React.FC<SettingsRoadmapViewProps> = ({
         </div>
       </div>
 
+      {/* Gemini AI Edge Function & Aathi Connect Profiles */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-teal-700" />
+            Connect Your Gemini API Key (Server-Side Only)
+          </h3>
+          <p className="text-xs text-slate-600">
+            Never put your Gemini API key in Vercel <code>VITE_*</code> variables. Store it securely in Supabase Edge Function secrets:
+          </p>
+          <pre className="bg-slate-900 text-slate-100 rounded-xl p-3 text-[11px] overflow-x-auto">
+{`npx supabase login
+npx supabase link --project-ref <your-project-ref>
+npx supabase secrets set GEMINI_API_KEY=your_gemini_key
+npx supabase functions deploy generate-content`}
+          </pre>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          <div className="flex items-center gap-3">
+            <img
+              src={AATHI_PROFILES.logoPath}
+              alt="Aathi Connect"
+              className="w-10 h-10 rounded-full border border-slate-200 object-cover"
+            />
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Official Aathi Connect Profiles</h3>
+              <p className="text-[11px] text-slate-500">Learn | Grow | Build Your Future</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <a
+              href={AATHI_PROFILES.instagramUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold"
+            >
+              <span>Instagram ({AATHI_PROFILES.instagramHandle})</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+            </a>
+            <a
+              href={AATHI_PROFILES.facebookUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold"
+            >
+              <span>Facebook Page</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+            </a>
+            <a
+              href={AATHI_PROFILES.youtubeUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold"
+            >
+              <span>YouTube ({AATHI_PROFILES.youtubeHandle})</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+            </a>
+            <a
+              href={AATHI_PROFILES.telegramUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold"
+            >
+              <span>Telegram Channel</span>
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+            </a>
+          </div>
+        </div>
+      </div>
+
       {/* Language Directory */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-slate-900 text-sm">
-              Supported Languages Directory (22 Scheduled Indian Languages + English)
+              Supported Languages Directory (All 22 Scheduled Indian Languages + English)
             </h3>
             <p className="text-xs text-slate-500">
-              Phase 1 activates English & Tamil; remaining 21 scheduled languages are prepared in schema & roadmap for Phase 2.
+              All 23 languages are enabled in Translation Centre, Hashtag Explorer, and Regional Poster Studio.
             </p>
           </div>
           <div className="relative w-full sm:w-64">
@@ -193,12 +266,12 @@ export const SettingsRoadmapView: React.FC<SettingsRoadmapViewProps> = ({
               </div>
               <span
                 className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                  l.phase1Supported
+                  l.phase2Supported
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                {l.phase1Supported ? 'Active' : 'Phase 2'}
+                {l.phase2Supported ? 'Active' : 'Planned'}
               </span>
             </div>
           ))}

@@ -1,26 +1,53 @@
-import { CATEGORY_LABELS } from '../data/uiStrings';
+import { detectLanguageFromText, getLanguageMeta } from '../data/indianLanguages';
 import { INDIAN_STATES } from '../data/indianStates';
+import { CATEGORY_LABELS } from '../data/uiStrings';
+import { generateSmartHashtags } from './hashtagEngine';
 import { supabase } from './supabase';
-import type { ContentVersion, Opportunity, WritingStyle } from '../types/studio';
+import type { ContentVersion, LanguageCode, Opportunity, WritingStyle } from '../types/studio';
 
-export function detectSourceLanguage(opp: Opportunity): 'en' | 'ta' {
+export function cleanMarkdownInline(value: string): string {
+  return value
+    .replace(/^\*+|\*+$/g, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function detectSourceLanguage(opp: Opportunity): LanguageCode {
   const sample = `${opp.title} ${opp.description} ${opp.eligibility} ${opp.benefits}`;
-  const tamilChars = (sample.match(/[\u0B80-\u0BFF]/g) ?? []).length;
-  return tamilChars >= 8 ? 'ta' : 'en';
+  return detectLanguageFromText(sample);
 }
 
-function buildLocationLabel(opp: Opportunity, lang: 'en' | 'ta'): string {
-  const state = INDIAN_STATES.find((s) => s.code === opp.selectedStateCode);
-  const stateName = lang === 'ta' ? state?.nameTa ?? state?.nameEn : state?.nameEn;
-  if (opp.locationDetails.trim()) {
-    return opp.locationScope === 'all_india'
-      ? `${opp.locationDetails.trim()} (${lang === 'ta' ? 'இந்தியா' : 'India'})`
-      : `${opp.locationDetails.trim()}${stateName ? `, ${stateName}` : ''}`;
+export function buildLocationLabel(opp: Opportunity, lang: LanguageCode): string {
+  const codes = opp.selectedStateCodes?.length
+    ? opp.selectedStateCodes
+    : [opp.selectedStateCode || 'ALL'];
+
+  const stateNames = codes
+    .map((c) => {
+      const s = INDIAN_STATES.find((st) => st.code === c);
+      return lang === 'ta' ? s?.nameTa ?? s?.nameEn : s?.nameEn;
+    })
+    .filter(Boolean);
+
+  const districts = opp.selectedDistricts?.length
+    ? opp.selectedDistricts.join(', ')
+    : opp.locationDetails.trim();
+
+  if (districts && stateNames.length > 0 && !codes.includes('ALL')) {
+    return `${districts} (${stateNames.join(', ')})`;
   }
-  return stateName ?? (lang === 'ta' ? 'இந்தியா' : 'India');
+  if (districts) {
+    return districts;
+  }
+  if (stateNames.length > 0) {
+    return stateNames.join(', ');
+  }
+  return lang === 'ta' ? 'இந்தியா' : 'India';
 }
 
-function styleIntro(style: WritingStyle, lang: 'en' | 'ta'): string {
+function styleIntro(style: WritingStyle, lang: LanguageCode): string {
   if (lang === 'ta') {
     switch (style) {
       case 'youth_friendly':
@@ -53,52 +80,25 @@ function styleIntro(style: WritingStyle, lang: 'en' | 'ta'): string {
   }
 }
 
-function buildHashtags(opp: Opportunity, lang: 'en' | 'ta'): string[] {
-  const categoryTags: Record<Opportunity['category'], string[]> = {
-    government_scheme: ['#GovernmentSchemes', '#PublicWelfareIndia', '#CitizenAwareness'],
-    internship_apprenticeship: ['#InternshipIndia', '#Apprenticeship', '#YouthOpportunities'],
-    job_recruitment: ['#JobUpdatesIndia', '#RecruitmentAlert', '#CareerOpportunities'],
-    free_course_training: ['#FreeCourses', '#OnlineLearningIndia', '#FreeTraining'],
-    skill_development: ['#SkillDevelopment', '#EmployabilitySkills', '#SkillIndia'],
-    scholarship_education: ['#ScholarshipIndia', '#StudentSupport', '#EducationOpportunity'],
-    youth_programme_event: ['#YouthProgrammes', '#YouthEmpowerment', '#CommunityEvents'],
-    career_guidance: ['#CareerGuidance', '#CareerPlanning', '#JobReadiness'],
-    public_awareness: ['#PublicAwareness', '#SocialService', '#CommunityInfo'],
-  };
-
-  const base = [...(categoryTags[opp.category] ?? ['#IndiaOpportunities'])];
-  const state = INDIAN_STATES.find((s) => s.code === opp.selectedStateCode);
-  if (state && state.code !== 'ALL') {
-    const cleanState = state.nameEn.replace(/[^a-zA-Z0-9]/g, '');
-    base.push(`#${cleanState}`);
-    if (opp.category === 'job_recruitment') base.push(`#${cleanState}Jobs`);
-  } else {
-    base.push('#IndiaOpportunities');
-  }
-
-  if (lang === 'ta') {
-    base.push('#TamilNadu', '#தமிழ்அறிவிப்பு', '#AathiConnect');
-  } else {
-    base.push('#AathiConnect');
-  }
-
-  return Array.from(new Set(base)).slice(0, 8);
-}
-
-function buildKeywords(opp: Opportunity, lang: 'en' | 'ta'): string[] {
-  const state = INDIAN_STATES.find((s) => s.code === opp.selectedStateCode);
+function buildKeywords(opp: Opportunity, lang: LanguageCode): string[] {
+  const locationLabel = buildLocationLabel(opp, lang);
+  const categoryLabel = CATEGORY_LABELS[opp.category][lang === 'ta' ? 'ta' : 'en'];
   const items = [
-    opp.title.trim(),
-    opp.organisationName.trim(),
-    CATEGORY_LABELS[opp.category][lang],
-    state ? (lang === 'ta' ? state.nameTa : state.nameEn) : 'India',
-    opp.qualification.trim(),
-    opp.fees.trim().toLowerCase().includes('free') ? (lang === 'ta' ? 'இலவசம்' : 'Free opportunity') : '',
+    cleanMarkdownInline(opp.title),
+    cleanMarkdownInline(opp.organisationName),
+    categoryLabel,
+    locationLabel,
+    cleanMarkdownInline(opp.qualification),
+    opp.fees.trim().toLowerCase().includes('free')
+      ? lang === 'ta'
+        ? 'இலவசம்'
+        : 'Free opportunity'
+      : '',
   ].filter(Boolean);
   return Array.from(new Set(items)).slice(0, 8);
 }
 
-function formatContactBlock(opp: Opportunity, lang: 'en' | 'ta'): string {
+function formatContactBlock(opp: Opportunity, lang: LanguageCode): string {
   const parts: string[] = [];
   if (opp.contactPerson.trim()) {
     parts.push(`${lang === 'ta' ? 'தொடர்பு நபர்' : 'Contact Person'}: ${opp.contactPerson.trim()}`);
@@ -112,25 +112,33 @@ function formatContactBlock(opp: Opportunity, lang: 'en' | 'ta'): string {
   return parts.join(' | ');
 }
 
-function sanitizeField(value: string, fallback: string): string {
-  return value.trim() || fallback;
-}
-
 export function generateDeterministicContent(
   opp: Opportunity,
-  targetLang: 'en' | 'ta',
+  targetLang: LanguageCode,
 ): ContentVersion {
   const now = new Date().toISOString();
   const detectedLang = detectSourceLanguage(opp);
+  const langMeta = getLanguageMeta(targetLang);
+  const uiOrTa = targetLang === 'ta' ? 'ta' : 'en';
   const locationLabel = buildLocationLabel(opp, targetLang);
-  const categoryLabel = CATEGORY_LABELS[opp.category][targetLang];
+  const categoryLabel = CATEGORY_LABELS[opp.category][uiOrTa];
   const intro = styleIntro(opp.writingStyle, targetLang);
-  const hashtags = buildHashtags(opp, targetLang);
+  const hashtags = generateSmartHashtags(
+    opp,
+    targetLang,
+    opp.manualTrendingKeywords ?? [],
+    'instagram',
+  ).map((h) => h.tag);
   const seoKeywords = buildKeywords(opp, targetLang);
 
-  const notSpecified = targetLang === 'ta' ? 'அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்' : 'Verify on official notification';
-  const title = opp.title.trim() || (targetLang === 'ta' ? 'தலைப்பு சேர்க்கப்படவில்லை' : 'Untitled Opportunity');
-  const org = opp.organisationName.trim() || notSpecified;
+  const notSpecified =
+    uiOrTa === 'ta'
+      ? 'அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்'
+      : 'Verify on official notification';
+  const title =
+    cleanMarkdownInline(opp.title) ||
+    (uiOrTa === 'ta' ? 'தலைப்பு சேர்க்கப்படவில்லை' : 'Untitled Opportunity');
+  const org = cleanMarkdownInline(opp.organisationName) || notSpecified;
   const deadline = opp.applicationDeadline.trim() || opp.importantDates.trim() || notSpecified;
   const eligibility = opp.eligibility.trim() || opp.qualification.trim() || notSpecified;
   const ageLimit = opp.ageLimit.trim();
@@ -141,24 +149,28 @@ export function generateDeterministicContent(
   const sourceLink = opp.sourceUrl.trim();
   const contactLine = formatContactBlock(opp, targetLang);
 
+  const isPhase2UnverifiedLang = targetLang !== 'en' && targetLang !== 'ta';
   const crossLangMismatch = detectedLang !== targetLang;
+
   const missingNotice =
     opp.missingFields.length > 0
-      ? targetLang === 'ta'
+      ? uiOrTa === 'ta'
         ? `கவனிக்கவும்: சில தகவல்கள் இல்லை (${opp.missingFields.join(', ')}). வெளியிடும் முன் சரிபார்க்கவும்.`
         : `Missing fields detected (${opp.missingFields.join(', ')}). Verify facts before approval.`
       : null;
 
-  const translationNote = crossLangMismatch
-    ? targetLang === 'ta'
-      ? 'மூலத் தகவல் ஆங்கிலத்தில் உள்ளது — டெம்ப்ளேட் தமிழ் கட்டமைப்பை உருவாக்கியுள்ளது; உள்ளடக்க விவரங்களை மனிதர் சரிபார்த்து தமிழில் திருத்தவும்.'
-      : 'Source text is in Tamil — template built English framing; please review and translate body details accurately before approval.'
-    : null;
+  const translationNote = isPhase2UnverifiedLang
+    ? `Template generated in English framing for ${langMeta.nameEn} (${langMeta.nameNative}). Use "Translate with Gemini AI" in Translation Centre or manually translate before approval.`
+    : crossLangMismatch
+      ? uiOrTa === 'ta'
+        ? 'மூலத் தகவல் வேறு மொழியில் உள்ளது — தமிழ் கட்டமைப்பு உருவாக்கப்பட்டுள்ளது; முழு விவரங்களையும் சரிபார்த்து திருத்தவும்.'
+        : 'Source language differs from target language — please review or translate with Gemini AI before approval.'
+      : null;
 
   const qualityWarning = [translationNote, missingNotice].filter(Boolean).join(' ') || null;
 
   const summaryLines =
-    targetLang === 'ta'
+    uiOrTa === 'ta'
       ? [
           `நிறுவனம்: ${org}`,
           `வகை: ${categoryLabel}`,
@@ -187,7 +199,7 @@ export function generateDeterministicContent(
   const datesEligibilitySummary = summaryLines.join('\n');
 
   const cta =
-    targetLang === 'ta'
+    uiOrTa === 'ta'
       ? applyLink !== notSpecified
         ? `விண்ணப்பிக்க மற்றும் முழு விவரங்களுக்கு அதிகாரப்பூர்வ இணையதளத்தை பார்க்கவும்: ${applyLink}`
         : `அதிகாரப்பூர்வ அறிவிப்பில் முழு விவரங்களையும் சரிபார்த்து விண்ணப்பிக்கவும்.`
@@ -195,10 +207,7 @@ export function generateDeterministicContent(
         ? `Read the official notification carefully and apply here: ${applyLink}`
         : `Check the official notification for verified application instructions.`;
 
-  const shortHeadline =
-    targetLang === 'ta'
-      ? `${title} — ${org} (${locationLabel})`
-      : `${title} — ${org} (${locationLabel})`;
+  const shortHeadline = `${title} — ${org} (${locationLabel})`;
 
   const detailedPost = [
     intro,
@@ -210,7 +219,7 @@ export function generateDeterministicContent(
     '',
     cta,
     sourceLink && sourceLink !== applyLink
-      ? `${targetLang === 'ta' ? 'ஆதார இணைப்பு' : 'Source URL'}: ${sourceLink}`
+      ? `${uiOrTa === 'ta' ? 'ஆதார இணைப்பு' : 'Source URL'}: ${sourceLink}`
       : '',
   ]
     .filter((l) => l !== undefined)
@@ -223,10 +232,10 @@ export function generateDeterministicContent(
     intro,
     opp.description.trim().slice(0, 420),
     '',
-    `📍 ${targetLang === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
-    `🎓 ${targetLang === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `📅 ${targetLang === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-    `💳 ${targetLang === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
+    `📍 ${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
+    `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+    `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
+    `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
     '',
     cta,
     '',
@@ -244,7 +253,7 @@ export function generateDeterministicContent(
     '',
     cta,
     '',
-    hashtags.join(' '),
+    hashtags.slice(0, 5).join(' '),
   ].join('\n');
 
   const youtubeTitle = `${title} | ${org} | ${locationLabel}`.slice(0, 98);
@@ -253,17 +262,17 @@ export function generateDeterministicContent(
     '',
     opp.description.trim() || notSpecified,
     '',
-    `--- ${targetLang === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
+    `--- ${uiOrTa === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
     datesEligibilitySummary,
     '',
     cta,
-    sourceLink ? `${targetLang === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
+    sourceLink ? `${uiOrTa === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
     '',
-    targetLang === 'ta'
+    uiOrTa === 'ta'
       ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது. விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அறிவிப்பை சரிபார்க்கவும்.'
       : 'Disclaimer: Shared for public awareness. Always verify final dates and terms on the official notification before applying.',
     '',
-    hashtags.join(' '),
+    hashtags.slice(0, 6).join(' '),
   ]
     .filter(Boolean)
     .join('\n');
@@ -272,11 +281,11 @@ export function generateDeterministicContent(
     `*${title}*`,
     `🏛 ${org}`,
     `📍 ${locationLabel}`,
-    `✅ ${targetLang === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `📅 ${targetLang === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
-    `💰 ${targetLang === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
+    `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+    `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
+    `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
     '',
-    sanitizeField(opp.description, notSpecified).slice(0, 260),
+    (opp.description.trim() || notSpecified).slice(0, 260),
     '',
     `🔗 ${applyLink}`,
     contactLine ? `📞 ${contactLine}` : '',
@@ -286,36 +295,36 @@ export function generateDeterministicContent(
 
   const telegramMessage = [
     `${title} (${org})`,
-    `${targetLang === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel} | ${targetLang === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-    `${targetLang === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `${targetLang === 'ta' ? 'இணைப்பு' : 'Link'}: ${applyLink}`,
+    `${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel} | ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
+    `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+    `${uiOrTa === 'ta' ? 'இணைப்பு' : 'Link'}: ${applyLink}`,
     hashtags.slice(0, 5).join(' '),
   ].join('\n');
 
   const shortPosterText = [
     org,
-    `${targetLang === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `${targetLang === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-    `${targetLang === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
+    `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+    `${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
+    `${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
   ].join(' • ');
 
   const websiteBlogArticle = [
     `# ${title}`,
     '',
-    `**${targetLang === 'ta' ? 'நிறுவனம்' : 'Organisation'}:** ${org}  `,
-    `**${targetLang === 'ta' ? 'வகை' : 'Category'}:** ${categoryLabel}  `,
-    `**${targetLang === 'ta' ? 'பகுதி' : 'Location'}:** ${locationLabel}`,
+    `**${uiOrTa === 'ta' ? 'நிறுவனம்' : 'Organisation'}:** ${org}  `,
+    `**${uiOrTa === 'ta' ? 'வகை' : 'Category'}:** ${categoryLabel}  `,
+    `**${uiOrTa === 'ta' ? 'பகுதி' : 'Location'}:** ${locationLabel}`,
     '',
-    `## ${targetLang === 'ta' ? 'விவரங்கள்' : 'Overview'}`,
+    `## ${uiOrTa === 'ta' ? 'விவரங்கள்' : 'Overview'}`,
     opp.description.trim() || notSpecified,
     '',
-    `## ${targetLang === 'ta' ? 'தகுதி மற்றும் முக்கிய தேதிகள்' : 'Eligibility & Important Dates'}`,
+    `## ${uiOrTa === 'ta' ? 'தகுதி மற்றும் முக்கிய தேதிகள்' : 'Eligibility & Important Dates'}`,
     datesEligibilitySummary,
     '',
-    `## ${targetLang === 'ta' ? 'எப்படி விண்ணப்பிப்பது?' : 'How to Apply'}`,
+    `## ${uiOrTa === 'ta' ? 'எப்படி விண்ணப்பிப்பது?' : 'How to Apply'}`,
     cta,
     opp.additionalNotes.trim()
-      ? `\n## ${targetLang === 'ta' ? 'கூடுதல் குறிப்புகள்' : 'Additional Notes'}\n${opp.additionalNotes.trim()}`
+      ? `\n## ${uiOrTa === 'ta' ? 'கூடுதல் குறிப்புகள்' : 'Additional Notes'}\n${opp.additionalNotes.trim()}`
       : '',
   ]
     .filter(Boolean)
@@ -342,70 +351,165 @@ export function generateDeterministicContent(
     seoKeywords,
     shortPosterText,
     websiteBlogArticle,
-    translationConfidence: crossLangMismatch || opp.missingFields.length > 0 ? 'needs_review' : 'verified',
+    translationConfidence: isPhase2UnverifiedLang
+      ? 'incomplete'
+      : crossLangMismatch || opp.missingFields.length > 0
+        ? 'needs_review'
+        : 'verified',
     qualityWarning,
-    status: crossLangMismatch ? 'translation_pending' : 'ai_generated',
+    status: isPhase2UnverifiedLang || crossLangMismatch ? 'translation_pending' : 'ai_generated',
     manuallyReviewed: false,
     createdAt: now,
     updatedAt: now,
   };
 }
 
-/**
- * Attempts modular Edge Function AI generation when Supabase is active & online.
- * Falls back transparently to the 100% free local deterministic template engine if unavailable.
- */
+function mapAiPayloadToVersion(
+  base: ContentVersion,
+  ai: Record<string, unknown>,
+  targetLang: LanguageCode,
+): ContentVersion {
+  const rawConf = String(ai.translation_confidence ?? 'needs_review');
+  const confidence: ContentVersion['translationConfidence'] =
+    rawConf === 'uncertain'
+      ? 'uncertain'
+      : rawConf === 'high'
+        ? 'needs_review'
+        : 'needs_review';
+
+  return {
+    ...base,
+    languageCode: targetLang,
+    generationMode: 'ai',
+    shortHeadline: String(ai.short_headline ?? base.shortHeadline),
+    detailedPost: String(ai.detailed_post ?? base.detailedPost),
+    instagramCaption: String(ai.instagram_caption ?? base.instagramCaption),
+    facebookDescription: String(ai.facebook_description ?? base.facebookDescription),
+    youtubeTitle: String(ai.youtube_title ?? base.youtubeTitle),
+    youtubeDescription: String(ai.youtube_description ?? base.youtubeDescription),
+    whatsappMessage: String(ai.whatsapp_message ?? base.whatsappMessage),
+    telegramMessage: String(ai.telegram_message ?? base.telegramMessage),
+    datesEligibilitySummary: String(ai.dates_eligibility_summary ?? base.datesEligibilitySummary),
+    callToAction: String(ai.call_to_action ?? base.callToAction),
+    hashtags: Array.isArray(ai.hashtags) ? ai.hashtags.map(String) : base.hashtags,
+    seoKeywords: Array.isArray(ai.seo_keywords) ? ai.seo_keywords.map(String) : base.seoKeywords,
+    shortPosterText: String(ai.short_poster_text ?? base.shortPosterText),
+    websiteBlogArticle: String(ai.website_blog_article ?? base.websiteBlogArticle),
+    translationConfidence: confidence,
+    qualityWarning: ai.quality_warning
+      ? String(ai.quality_warning)
+      : `Generated via Gemini AI for ${getLanguageMeta(targetLang).nameEn}. Verify dates, URLs, and regional wording before approval.`,
+    status: 'translation_pending',
+  };
+}
+
 export async function generateContentWithFallback(
   opp: Opportunity,
-  targetLang: 'en' | 'ta',
+  targetLang: LanguageCode,
   useEdgeAi: boolean,
 ): Promise<{ version: ContentVersion; providerUsed: 'edge_ai' | 'local_template'; note?: string }> {
+  const base = generateDeterministicContent(opp, targetLang);
   if (useEdgeAi && supabase && navigator.onLine) {
     try {
       const { data, error } = await supabase.functions.invoke('generate-content', {
         body: {
+          mode: 'generate',
           opportunity: opp,
           targetLanguage: targetLang,
           writingStyle: opp.writingStyle,
+          locationLabel: base.locationLabel,
         },
       });
 
       if (!error && data?.data) {
-        const ai = data.data as Record<string, unknown>;
-        const base = generateDeterministicContent(opp, targetLang);
-        const aiVersion: ContentVersion = {
-          ...base,
-          generationMode: 'ai',
-          shortHeadline: String(ai.short_headline ?? base.shortHeadline),
-          detailedPost: String(ai.detailed_post ?? base.detailedPost),
-          instagramCaption: String(ai.instagram_caption ?? base.instagramCaption),
-          facebookDescription: String(ai.facebook_description ?? base.facebookDescription),
-          youtubeTitle: String(ai.youtube_title ?? base.youtubeTitle),
-          youtubeDescription: String(ai.youtube_description ?? base.youtubeDescription),
-          whatsappMessage: String(ai.whatsapp_message ?? base.whatsappMessage),
-          telegramMessage: String(ai.telegram_message ?? base.telegramMessage),
-          datesEligibilitySummary: String(ai.dates_eligibility_summary ?? base.datesEligibilitySummary),
-          callToAction: String(ai.call_to_action ?? base.callToAction),
-          hashtags: Array.isArray(ai.hashtags) ? ai.hashtags.map(String) : base.hashtags,
-          seoKeywords: Array.isArray(ai.seo_keywords) ? ai.seo_keywords.map(String) : base.seoKeywords,
-          shortPosterText: String(ai.short_poster_text ?? base.shortPosterText),
-          websiteBlogArticle: String(ai.website_blog_article ?? base.websiteBlogArticle),
-          qualityWarning: ai.quality_warning ? String(ai.quality_warning) : base.qualityWarning,
-          translationConfidence: 'needs_review',
-          status: 'ai_generated',
+        return {
+          version: mapAiPayloadToVersion(base, data.data as Record<string, unknown>, targetLang),
+          providerUsed: 'edge_ai',
         };
-        return { version: aiVersion, providerUsed: 'edge_ai' };
       }
-    } catch {
-      // Fall through cleanly to local template generator
+      if (error) {
+        return {
+          version: base,
+          providerUsed: 'local_template',
+          note: `Gemini Edge Function note: ${error.message}. Built-in template used instead.`,
+        };
+      }
+    } catch (err) {
+      return {
+        version: base,
+        providerUsed: 'local_template',
+        note: `Gemini Edge Function unavailable (${err instanceof Error ? err.message : 'network'}). Built-in template used instead.`,
+      };
     }
   }
 
   return {
-    version: generateDeterministicContent(opp, targetLang),
+    version: base,
     providerUsed: 'local_template',
     note: useEdgeAi
-      ? 'Edge AI provider unavailable or not configured; generated using 100% free built-in factual templates.'
+      ? 'Edge AI unavailable or offline; generated using 100% free built-in templates.'
       : undefined,
   };
+}
+
+export async function translateContentWithGemini(
+  opp: Opportunity,
+  sourceVersion: ContentVersion,
+  targetLang: LanguageCode,
+): Promise<{ version: ContentVersion; usedAi: boolean; note: string }> {
+  const base = generateDeterministicContent(opp, targetLang);
+  if (!supabase || !navigator.onLine) {
+    return {
+      version: base,
+      usedAi: false,
+      note: 'Offline or Supabase not connected. Created editable template draft for manual translation.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke('generate-content', {
+      body: {
+        mode: 'translate',
+        opportunity: opp,
+        sourceLanguage: sourceVersion.languageCode,
+        sourceContent: {
+          short_headline: sourceVersion.shortHeadline,
+          detailed_post: sourceVersion.detailedPost,
+          instagram_caption: sourceVersion.instagramCaption,
+          facebook_description: sourceVersion.facebookDescription,
+          youtube_title: sourceVersion.youtubeTitle,
+          youtube_description: sourceVersion.youtubeDescription,
+          whatsapp_message: sourceVersion.whatsappMessage,
+          telegram_message: sourceVersion.telegramMessage,
+          dates_eligibility_summary: sourceVersion.datesEligibilitySummary,
+          call_to_action: sourceVersion.callToAction,
+          short_poster_text: sourceVersion.shortPosterText,
+          website_blog_article: sourceVersion.websiteBlogArticle,
+        },
+        targetLanguage: targetLang,
+        writingStyle: opp.writingStyle,
+        locationLabel: base.locationLabel,
+      },
+    });
+
+    if (!error && data?.data) {
+      return {
+        version: mapAiPayloadToVersion(base, data.data as Record<string, unknown>, targetLang),
+        usedAi: true,
+        note: `Translated into ${getLanguageMeta(targetLang).nameEn} via Gemini AI. Review before approval.`,
+      };
+    }
+
+    return {
+      version: base,
+      usedAi: false,
+      note: `Gemini Edge Function returned an error (${error?.message ?? 'Check GEMINI_API_KEY & function deploy'}). Created editable draft instead.`,
+    };
+  } catch (err) {
+    return {
+      version: base,
+      usedAi: false,
+      note: `Translation call failed (${err instanceof Error ? err.message : 'unknown'}). Created editable draft for manual editing.`,
+    };
+  }
 }

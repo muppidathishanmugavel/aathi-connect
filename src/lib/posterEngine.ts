@@ -1,7 +1,10 @@
 import QRCode from 'qrcode';
 import { toJpeg, toPng } from 'html-to-image';
+import { getLanguageMeta } from '../data/indianLanguages';
+import { cleanMarkdownInline, buildLocationLabel } from './contentGenerator';
 import type {
   ContentVersion,
+  LanguageCode,
   Opportunity,
   PosterDesignStyle,
   PosterElement,
@@ -153,13 +156,15 @@ export async function generateQrDataUrl(url: string): Promise<string | undefined
 export async function createDefaultPosterProject(
   opp: Opportunity,
   contentVersion: ContentVersion | undefined,
-  languageCode: 'en' | 'ta',
+  languageCode: LanguageCode,
   formatKey: PosterFormatKey = 'instagram_portrait',
   style: PosterDesignStyle = 'modern',
 ): Promise<PosterProject> {
   const stylePreset = POSTER_STYLES.find((s) => s.id === style) ?? POSTER_STYLES[0];
   const palette = { ...stylePreset.palette };
   const isLandscape = formatKey === 'facebook_landscape' || formatKey === 'youtube_thumbnail';
+  const langMeta = getLanguageMeta(languageCode);
+  const textAlignDefault: 'left' | 'right' = langMeta.isRtl ? 'right' : 'left';
 
   const qrTarget = opp.applicationUrl.trim() || opp.sourceUrl.trim();
   const qrCodeDataUrl = qrTarget ? await generateQrDataUrl(qrTarget) : undefined;
@@ -170,9 +175,10 @@ export async function createDefaultPosterProject(
     (languageCode === 'ta' ? 'அதிகாரப்பூர்வ தேதி பார்க்கவும்' : 'Check official notification');
 
   const locationText =
-    contentVersion?.locationLabel ||
-    opp.locationDetails.trim() ||
-    (languageCode === 'ta' ? 'இந்தியா' : 'India');
+    contentVersion?.locationLabel || buildLocationLabel(opp, languageCode);
+
+  const cleanTitle = cleanMarkdownInline(contentVersion?.shortHeadline || opp.title) || 'Opportunity Title';
+  const cleanOrg = cleanMarkdownInline(opp.organisationName) || 'Organisation Name';
 
   const detailsText =
     contentVersion?.shortPosterText ||
@@ -186,9 +192,10 @@ export async function createDefaultPosterProject(
     opp.description.slice(0, 140);
 
   const ctaText =
-    languageCode === 'ta'
+    contentVersion?.callToAction ||
+    (languageCode === 'ta'
       ? `விண்ணப்பிக்க: ${qrTarget || 'அதிகாரப்பூர்வ இணையதளம் பார்க்கவும்'}`
-      : `Apply / Details: ${qrTarget || 'See official website'}`;
+      : `Apply / Details: ${qrTarget || 'See official website'}`);
 
   const contactText = [opp.contactMobile, opp.contactEmail].filter(Boolean).join(' • ');
 
@@ -207,7 +214,7 @@ export async function createDefaultPosterProject(
           fontWeight: '700',
           color: '#FFFFFF',
           backgroundColor: palette.primary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -234,11 +241,11 @@ export async function createDefaultPosterProject(
           yPct: 21,
           widthPct: 72,
           heightPct: 26,
-          text: opp.title || 'Opportunity Title',
+          text: cleanTitle,
           fontSizePx: 44,
           fontWeight: '700',
           color: palette.textPrimary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -249,11 +256,11 @@ export async function createDefaultPosterProject(
           yPct: 48,
           widthPct: 72,
           heightPct: 10,
-          text: opp.organisationName || 'Organisation Name',
+          text: cleanOrg,
           fontSizePx: 26,
           fontWeight: '600',
           color: palette.primary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -268,7 +275,7 @@ export async function createDefaultPosterProject(
           fontSizePx: 22,
           fontWeight: '400',
           color: palette.textMuted,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -300,7 +307,7 @@ export async function createDefaultPosterProject(
           fontWeight: '600',
           color: palette.textPrimary,
           backgroundColor: palette.surface,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -344,7 +351,7 @@ export async function createDefaultPosterProject(
           fontWeight: '700',
           color: '#FFFFFF',
           backgroundColor: palette.primary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -360,7 +367,7 @@ export async function createDefaultPosterProject(
           fontWeight: '600',
           color: palette.textPrimary,
           backgroundColor: palette.accent,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -371,11 +378,11 @@ export async function createDefaultPosterProject(
           yPct: 22,
           widthPct: 88,
           heightPct: 18,
-          text: opp.title || 'Opportunity Title',
-          fontSizePx: 48,
+          text: cleanTitle,
+          fontSizePx: 46,
           fontWeight: '700',
           color: palette.textPrimary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -386,11 +393,11 @@ export async function createDefaultPosterProject(
           yPct: 42,
           widthPct: 88,
           heightPct: 8,
-          text: opp.organisationName || 'Organisation Name',
+          text: cleanOrg,
           fontSizePx: 28,
           fontWeight: '600',
           color: palette.primary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -405,7 +412,7 @@ export async function createDefaultPosterProject(
           fontSizePx: 26,
           fontWeight: '400',
           color: palette.textMuted,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -421,7 +428,7 @@ export async function createDefaultPosterProject(
           fontWeight: '700',
           color: '#FFFFFF',
           backgroundColor: palette.primary,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -448,7 +455,7 @@ export async function createDefaultPosterProject(
           fontWeight: '600',
           color: palette.textPrimary,
           backgroundColor: palette.surface,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: true,
         },
         {
@@ -463,7 +470,7 @@ export async function createDefaultPosterProject(
           fontSizePx: 19,
           fontWeight: '600',
           color: palette.textMuted,
-          textAlign: 'left',
+          textAlign: textAlignDefault,
           visible: Boolean(contactText),
         },
       ];

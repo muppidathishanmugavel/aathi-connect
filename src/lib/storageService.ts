@@ -66,7 +66,7 @@ function fromSnakeOpportunity(row: Record<string, unknown>): Opportunity {
     benefits: String(row.benefits ?? ''),
     requiredDocuments: String(row.required_documents ?? ''),
     additionalNotes: String(row.additional_notes ?? ''),
-    sourceLanguage: (row.source_language as 'en' | 'ta') ?? 'en',
+    sourceLanguage: (row.source_language as Opportunity['sourceLanguage']) ?? 'en',
     writingStyle: (row.writing_style as Opportunity['writingStyle']) ?? 'professional',
     targetLanguages: ['en', 'ta'],
     documents: [],
@@ -110,6 +110,12 @@ export const storageService = {
               ? {
                   ...mapped,
                   selectedStateCode: localMatch.selectedStateCode,
+                  selectedStateCodes: localMatch.selectedStateCodes,
+                  selectedDistricts: localMatch.selectedDistricts,
+                  localArea: localMatch.localArea,
+                  paidCampaignPlanned: localMatch.paidCampaignPlanned,
+                  paidCampaignNotes: localMatch.paidCampaignNotes,
+                  manualTrendingKeywords: localMatch.manualTrendingKeywords,
                   targetLanguages: localMatch.targetLanguages,
                   documents: localMatch.documents,
                 }

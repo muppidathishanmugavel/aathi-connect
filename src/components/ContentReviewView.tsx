@@ -10,10 +10,12 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { STATUS_LABELS } from '../data/uiStrings';
+import { getLanguageMeta } from '../data/indianLanguages';
+import { AATHI_PROFILES, STATUS_LABELS } from '../data/uiStrings';
 import type {
   ApprovalRecord,
   ContentVersion,
+  LanguageCode,
   Opportunity,
   UILanguage,
 } from '../types/studio';
@@ -33,7 +35,7 @@ interface ContentReviewViewProps {
     notes: string,
     checklistConfirmed: boolean,
   ) => Promise<void>;
-  onOpenPosterStudio: (oppId: string, lang: 'en' | 'ta') => void;
+  onOpenPosterStudio: (oppId: string, lang: LanguageCode) => void;
 }
 
 const CONTENT_FIELDS: {
@@ -92,12 +94,13 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
     [activeOpp, contentVersions],
   );
 
-  const [activeLang, setActiveLang] = useState<'en' | 'ta'>('en');
+  const [activeLang, setActiveLang] = useState<LanguageCode>('en');
   const activeVersion = useMemo(
     () =>
       versionsForOpp.find((v) => v.languageCode === activeLang) ?? versionsForOpp[0] ?? null,
     [versionsForOpp, activeLang],
   );
+  const activeLangMeta = getLanguageMeta(activeVersion?.languageCode ?? 'en');
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [approvalNotes, setApprovalNotes] = useState('');
@@ -231,20 +234,23 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {versionsForOpp.map((ver) => (
-            <button
-              key={ver.id}
-              type="button"
-              onClick={() => setActiveLang(ver.languageCode)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer ${
-                activeVersion?.id === ver.id
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              {ver.languageCode === 'ta' ? 'தமிழ் (Tamil)' : 'English'}
-            </button>
-          ))}
+          {versionsForOpp.map((ver) => {
+            const meta = getLanguageMeta(ver.languageCode);
+            return (
+              <button
+                key={ver.id}
+                type="button"
+                onClick={() => setActiveLang(ver.languageCode)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                  activeVersion?.id === ver.id
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                {meta.nameNative} ({meta.code.toUpperCase()})
+              </button>
+            );
+          })}
 
           <button
             type="button"
@@ -266,11 +272,23 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
         <>
           {/* Quality & Translation Warnings */}
           {activeVersion.qualityWarning && (
-            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-950">
-              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div
+              className={`rounded-2xl p-4 flex items-start gap-3 text-xs border ${
+                activeVersion.status === 'approved'
+                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                  : 'bg-amber-50 border-amber-300 text-amber-950'
+              }`}
+            >
+              <AlertTriangle
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  activeVersion.status === 'approved' ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              />
               <div className="space-y-1">
                 <p className="font-bold">
-                  Translation / Fact Review Warning ({activeVersion.translationConfidence.toUpperCase()})
+                  {activeVersion.status === 'approved'
+                    ? 'Approved — Fact Notes'
+                    : `Translation / Fact Review Warning (${activeVersion.translationConfidence.toUpperCase()})`}
                 </p>
                 <p>{activeVersion.qualityWarning}</p>
               </div>
@@ -281,10 +299,10 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
           <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-teal-300">
-                Phase 1 Manual Publishing Package (OAuth Direct Auto-Publish arrives in Phase 3)
+                Manual Publishing Package (OAuth Direct Auto-Publish arrives in Phase 3)
               </p>
               <p className="text-xs text-slate-300">
-                Download your verified captions, copy platform text, export your poster, and publish safely on Instagram, Facebook, YouTube, or WhatsApp.
+                Download verified captions, export your poster, and post to your connected Aathi Connect profiles.
               </p>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
@@ -297,20 +315,36 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
                 Download Text Package
               </button>
               <a
-                href="https://business.facebook.com/"
+                href={AATHI_PROFILES.instagramUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
               >
-                Meta Suite <ExternalLink className="w-3 h-3" />
+                IG ({AATHI_PROFILES.instagramHandle}) <ExternalLink className="w-3 h-3" />
               </a>
               <a
-                href="https://studio.youtube.com/"
+                href={AATHI_PROFILES.facebookUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
               >
-                YouTube Studio <ExternalLink className="w-3 h-3" />
+                Facebook Page <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href={AATHI_PROFILES.youtubeUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              >
+                YT ({AATHI_PROFILES.youtubeHandle}) <ExternalLink className="w-3 h-3" />
+              </a>
+              <a
+                href={AATHI_PROFILES.telegramUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold"
+              >
+                Telegram <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           </div>
@@ -341,11 +375,11 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
                   </div>
                   <textarea
                     rows={rows}
+                    dir={activeLangMeta.isRtl ? 'rtl' : 'ltr'}
+                    style={{ fontFamily: activeLangMeta.fontFamily }}
                     value={val}
                     onChange={(e) => handleFieldChange(key, e.target.value)}
-                    className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:ring-2 focus:ring-teal-600 focus:outline-none ${
-                      activeVersion.languageCode === 'ta' ? 'font-tamil' : ''
-                    }`}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs leading-relaxed focus:ring-2 focus:ring-teal-600 focus:outline-none"
                   />
                 </div>
               );

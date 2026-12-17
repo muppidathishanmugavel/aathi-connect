@@ -4,9 +4,12 @@ import {
   Download,
   FilePlus2,
   FolderKanban,
+  Hash,
   Image as ImageIcon,
+  Languages,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Settings,
   Wifi,
   WifiOff,
@@ -15,10 +18,13 @@ import { AuthGate } from './components/AuthGate';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { ContentReviewView } from './components/ContentReviewView';
 import { DashboardView } from './components/DashboardView';
+import { HashtagExplorerView } from './components/HashtagExplorerView';
+import { LocationManagerView } from './components/LocationManagerView';
 import { OpportunityFormView } from './components/OpportunityFormView';
 import { PosterStudioView } from './components/PosterStudioView';
 import { SettingsRoadmapView } from './components/SettingsRoadmapView';
-import { UI_COPY } from './data/uiStrings';
+import { TranslationCentreView } from './components/TranslationCentreView';
+import { AATHI_PROFILES, UI_COPY } from './data/uiStrings';
 import { generateContentWithFallback } from './lib/contentGenerator';
 import { offlineDb } from './lib/offlineDb';
 import { storageService } from './lib/storageService';
@@ -27,13 +33,23 @@ import type {
   ApprovalRecord,
   AuthSession,
   ContentVersion,
+  LanguageCode,
   Opportunity,
   PosterProject,
   UILanguage,
   UsageStats,
 } from './types/studio';
 
-type ActiveTab = 'dashboard' | 'create' | 'review' | 'poster' | 'library' | 'settings';
+type ActiveTab =
+  | 'dashboard'
+  | 'create'
+  | 'translations'
+  | 'locations'
+  | 'hashtags'
+  | 'review'
+  | 'poster'
+  | 'library'
+  | 'settings';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -61,7 +77,7 @@ export function App() {
 
   const [editingOpportunity, setEditingOpportunity] = useState<Opportunity | undefined>(undefined);
   const [selectedOppId, setSelectedOppId] = useState<string | undefined>(undefined);
-  const [posterInitialLang, setPosterInitialLang] = useState<'en' | 'ta'>('en');
+  const [posterInitialLang, setPosterInitialLang] = useState<LanguageCode>('en');
   const [globalNotice, setGlobalNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -113,14 +129,23 @@ export function App() {
     }
   }
 
-  async function handleSaveDraft(opp: Opportunity) {
+  async function handleSaveOpportunity(opp: Opportunity) {
     if (!session) return;
     await storageService.saveOpportunity(opp, session.mode, session.userId);
     setOpportunities((prev) => [opp, ...prev.filter((o) => o.id !== opp.id)]);
+  }
+
+  async function handleSaveDraft(opp: Opportunity) {
+    await handleSaveOpportunity(opp);
     if (opp.documents.length > 0) {
       const nextUsage = await offlineDb.bumpUsage('documentsParsed');
       setUsage(nextUsage);
     }
+  }
+
+  async function handleBumpUsage(kind: keyof Omit<UsageStats, 'lastUpdated'>) {
+    const nextUsage = await offlineDb.bumpUsage(kind);
+    setUsage(nextUsage);
   }
 
   async function handleGenerateContent(opp: Opportunity, useEdgeAi: boolean) {
@@ -171,7 +196,7 @@ export function App() {
     setActiveTab('review');
     if (fallbackNote) {
       setGlobalNotice(fallbackNote);
-      setTimeout(() => setGlobalNotice(null), 5000);
+      setTimeout(() => setGlobalNotice(null), 6000);
     }
   }
 
@@ -251,8 +276,7 @@ export function App() {
   }
 
   async function handleRecordExport() {
-    const nextUsage = await offlineDb.bumpUsage('postersExported');
-    setUsage(nextUsage);
+    await handleBumpUsage('postersExported');
   }
 
   async function handleDeleteOpportunity(id: string) {
@@ -277,6 +301,9 @@ export function App() {
   const navItems: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'dashboard', label: copy.nav.dashboard, icon: LayoutDashboard },
     { id: 'create', label: copy.nav.create, icon: FilePlus2 },
+    { id: 'translations', label: copy.nav.translations, icon: Languages },
+    { id: 'locations', label: copy.nav.locations, icon: MapPin },
+    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
     { id: 'review', label: copy.nav.contentReview, icon: CheckSquare },
     { id: 'poster', label: copy.nav.posterStudio, icon: ImageIcon },
     { id: 'library', label: copy.nav.library, icon: FolderKanban },
@@ -287,9 +314,13 @@ export function App() {
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-teal-950 text-white border-r border-teal-900">
-        <div className="p-5 border-b border-teal-900">
+        <div className="p-4 border-b border-teal-900">
           <div className="flex items-center gap-2.5">
-            <img src="/favicon.svg" alt="Aathi Connect" className="w-9 h-9 rounded-xl" />
+            <img
+              src={AATHI_PROFILES.logoPath}
+              alt="Aathi Connect"
+              className="w-10 h-10 rounded-full object-cover border border-teal-400/50 bg-white"
+            />
             <div>
               <h1 className="font-bold text-sm leading-tight">{copy.brandTitle}</h1>
               <p className="text-[11px] text-teal-300 leading-tight">{copy.brandSubtitle}</p>
@@ -297,7 +328,7 @@ export function App() {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -342,7 +373,11 @@ export function App() {
         {/* Top Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 lg:hidden">
-            <img src="/favicon.svg" alt="Aathi Connect" className="w-8 h-8 rounded-lg" />
+            <img
+              src={AATHI_PROFILES.logoPath}
+              alt="Aathi Connect"
+              className="w-8 h-8 rounded-full object-cover border border-slate-200"
+            />
             <span className="font-bold text-sm text-slate-900">{copy.brandTitle}</span>
           </div>
 
@@ -427,6 +462,51 @@ export function App() {
             />
           )}
 
+          {activeTab === 'translations' && (
+            <TranslationCentreView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              selectedOpportunityId={selectedOppId}
+              isOnline={isOnline}
+              canUseEdgeAi={isSupabaseConfigured && session.mode === 'supabase'}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSaveVersion={handleSaveVersion}
+              onBumpUsage={(kind) => handleBumpUsage(kind)}
+              onOpenPoster={(oppId, lang) => {
+                setSelectedOppId(oppId);
+                setPosterInitialLang(lang);
+                setActiveTab('poster');
+              }}
+            />
+          )}
+
+          {activeTab === 'locations' && (
+            <LocationManagerView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              selectedOpportunityId={selectedOppId}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSaveOpportunity={handleSaveOpportunity}
+              onGoToTranslationCentre={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('translations');
+              }}
+            />
+          )}
+
+          {activeTab === 'hashtags' && (
+            <HashtagExplorerView
+              uiLang={uiLang}
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              selectedOpportunityId={selectedOppId}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onSaveOpportunity={handleSaveOpportunity}
+              onSaveVersion={handleSaveVersion}
+            />
+          )}
+
           {activeTab === 'review' && (
             <ContentReviewView
               uiLang={uiLang}
@@ -494,8 +574,8 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid grid-cols-6 safe-pb">
+      {/* Mobile Scrollable Bottom Navigation */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex overflow-x-auto safe-pb">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -507,12 +587,12 @@ export function App() {
                 if (item.id === 'create') setEditingOpportunity(undefined);
                 setActiveTab(item.id);
               }}
-              className={`flex flex-col items-center justify-center py-2 px-1 text-[10px] font-semibold ${
-                active ? 'text-teal-700' : 'text-slate-500'
+              className={`flex-none min-w-[72px] flex flex-col items-center justify-center py-2 px-2 text-[10px] font-semibold ${
+                active ? 'text-teal-700 bg-teal-50/60' : 'text-slate-500'
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
-              <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-[68px]">{item.label.split(' ')[0]}</span>
             </button>
           );
         })}

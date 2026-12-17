@@ -27,7 +27,18 @@ interface DashboardViewProps {
   posters: PosterProject[];
   approvals: ApprovalRecord[];
   usage: UsageStats;
-  onNavigate: (tab: 'create' | 'review' | 'poster' | 'library' | 'settings', oppId?: string) => void;
+  onNavigate: (
+    tab:
+      | 'create'
+      | 'translations'
+      | 'locations'
+      | 'hashtags'
+      | 'review'
+      | 'poster'
+      | 'library'
+      | 'settings',
+    oppId?: string,
+  ) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -111,7 +122,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="space-y-1.5">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider bg-white/15 px-2.5 py-1 rounded-full">
-              Phase 1 Production Studio • Tamil & English Ready
+              Phase 2 Studio • All 22 Indian Languages + Gemini Adapter
             </span>
             <h2 className="text-xl sm:text-2xl font-bold">
               {uiLang === 'ta'

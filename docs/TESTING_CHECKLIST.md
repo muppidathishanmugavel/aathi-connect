@@ -25,9 +25,16 @@
   - [ ] Open Chrome DevTools → Application → Manifest & Service Workers: verify manifest icons and active Service Worker.
   - [ ] Toggle Offline mode in DevTools Network tab: verify saved drafts, content versions, and posters remain accessible and poster PNG export still works.
 
-## Future Development Roadmap (Phases 2–5)
+## Phase 2 Verification Checklist
 
-- **Phase 2**: Expand to all 22 scheduled Indian languages (with RTL layout for Urdu, Kashmiri, Sindhi), District/City/Local Area selector, dedicated Translation Centre, and Hashtag Explorer.
+- [ ] **All 22 Scheduled Indian Languages + English**: Searchable picker, side-by-side Translation Centre, Urdu/Kashmiri/Sindhi RTL direction, and manual verification button.
+- [ ] **Gemini Edge Function**: Deploy `generate-content`, set `GEMINI_API_KEY` via `supabase secrets set`, and test both AI content generation and translation into Hindi/Malayalam/Tamil.
+- [ ] **Location & District Manager**: Test multi-state selection (e.g., Tamil Nadu + Kerala), district chips, smart language recommendation button, and paid-campaign planning toggle.
+- [ ] **Hashtag Explorer**: Test Instagram/Facebook/YouTube tag limits, add manual trending keywords, and apply hashtags to a content version.
+- [ ] **Regional Posters & Logo**: Click **Add Aathi Logo** in Poster Studio, switch to Hindi/Urdu/Tamil, and download PNG/JPG.
+
+## Future Development Roadmap (Phases 3–5)
+
 - **Phase 3**: Secure server-side OAuth + Meta Graph API (Instagram/Facebook) + YouTube Data API v3 publishing matrix and scheduler.
 - **Phase 4**: Browser-side Poster Slideshow MP4/WebM generator, Background Explainer, and optional Talking Photo adapters with AI media disclosures.
 - **Phase 5**: Monetisation & Platform Policy Compliance Centre with verified official policy links and per-post compliance checklists.
