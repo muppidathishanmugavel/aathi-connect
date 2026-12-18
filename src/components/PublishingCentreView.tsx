@@ -70,6 +70,15 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
     [activeOpp, contentVersions],
   );
 
+  const uniqueOppVersions = useMemo(() => {
+    const seen = new Set<LanguageCode>();
+    return oppVersions.filter((v) => {
+      if (seen.has(v.languageCode)) return false;
+      seen.add(v.languageCode);
+      return true;
+    });
+  }, [oppVersions]);
+
   const oppJobs = useMemo(
     () =>
       activeOpp ? publishingJobs.filter((j) => j.opportunityId === activeOpp.id) : [],
@@ -78,6 +87,20 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
 
   const [newPlatform, setNewPlatform] = useState<SocialPlatform>('instagram');
   const [newLang, setNewLang] = useState<LanguageCode>('ta');
+
+  const effectiveLang: LanguageCode = useMemo(() => {
+    if (uniqueOppVersions.length === 0) return 'en';
+    return uniqueOppVersions.some((v) => v.languageCode === newLang)
+      ? newLang
+      : uniqueOppVersions[0].languageCode;
+  }, [uniqueOppVersions, newLang]);
+
+  function findVersionForJob(job: PublishingJob): ContentVersion | undefined {
+    return (
+      oppVersions.find((v) => v.id === job.contentVersionId) ??
+      oppVersions.find((v) => v.languageCode === job.languageCode)
+    );
+  }
   const [newFormat, setNewFormat] = useState<'poster' | 'video' | 'text_package'>('poster');
   const [newVisibility, setNewVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
   const [scheduleDateTime, setScheduleDateTime] = useState('');
@@ -132,19 +155,19 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
 
   async function addMatrixRow() {
     if (!activeOpp) return;
-    const matchedVer = oppVersions.find((v) => v.languageCode === newLang);
+    const matchedVer = oppVersions.find((v) => v.languageCode === effectiveLang);
     const locationLabel = matchedVer?.locationLabel || activeOpp.locationDetails || 'India';
-    const dedupeKey = `${activeOpp.id}:${newPlatform}:${locationLabel}:${newLang}:${newFormat}`;
+    const dedupeKey = `${activeOpp.id}:${newPlatform}:${locationLabel}:${effectiveLang}:${newFormat}`;
 
     if (publishingJobs.some((j) => j.dedupeKey === dedupeKey)) {
       setStatusMessage(
-        `Duplicate prevented: A ${newPlatform} (${newLang.toUpperCase()} - ${locationLabel}) row already exists for this opportunity.`,
+        `Duplicate prevented: A ${newPlatform} (${effectiveLang.toUpperCase()} - ${locationLabel}) row already exists for this opportunity.`,
       );
       return;
     }
 
     const matchedPoster = posters.find(
-      (p) => p.opportunityId === activeOpp.id && p.languageCode === newLang,
+      (p) => p.opportunityId === activeOpp.id && p.languageCode === effectiveLang,
     );
 
     const now = new Date().toISOString();
@@ -155,7 +178,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       posterId: matchedPoster?.id,
       platform: newPlatform,
       locationLabel,
-      languageCode: newLang,
+      languageCode: effectiveLang,
       formatType: newFormat,
       dedupeKey,
       status: 'pending',
@@ -164,14 +187,14 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       updatedAt: now,
     };
     await onSavePublishingJob(job);
-    await onAddLog('CREATED_MATRIX_ROW', `${newPlatform} • ${locationLabel} • ${newLang}`, job.id);
-    setStatusMessage(`Added ${newPlatform} (${newLang.toUpperCase()}) row to publishing matrix.`);
+    await onAddLog('CREATED_MATRIX_ROW', `${newPlatform} • ${locationLabel} • ${effectiveLang}`, job.id);
+    setStatusMessage(`Added ${newPlatform} (${effectiveLang.toUpperCase()}) row to publishing matrix.`);
   }
 
   async function bulkApproveAllReviewed() {
     if (!activeOpp) return;
     const unreviewed = oppJobs.filter((j) => {
-      const ver = oppVersions.find((v) => v.id === j.contentVersionId);
+      const ver = findVersionForJob(j);
       return !ver || (!ver.manuallyReviewed && ver.translationConfidence !== 'verified');
     });
 
@@ -216,7 +239,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
 
   function downloadManualPackage(job: PublishingJob) {
     if (!activeOpp) return;
-    const ver = oppVersions.find((v) => v.id === job.contentVersionId);
+    const ver = findVersionForJob(job);
     const caption =
       job.platform === 'instagram'
         ? ver?.instagramCaption ?? activeOpp.description
@@ -293,7 +316,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       }
     }
 
-    const ver = oppVersions.find((v) => v.id === job.contentVersionId);
+    const ver = findVersionForJob(job);
     const caption =
       job.platform === 'facebook'
         ? ver?.facebookDescription ?? activeOpp?.description
@@ -474,18 +497,22 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
             </select>
 
             <select
-              value={newLang}
+              value={effectiveLang}
               onChange={(e) => setNewLang(e.target.value as LanguageCode)}
               className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
             >
-              {oppVersions.length > 0 ? (
-                oppVersions.map((v) => (
-                  <option key={v.id} value={v.languageCode}>
-                    {getLanguageMeta(v.languageCode).nameEn}
-                  </option>
-                ))
+              {uniqueOppVersions.length > 0 ? (
+                uniqueOppVersions.map((v) => {
+                  const verified = v.manuallyReviewed || v.translationConfidence === 'verified';
+                  return (
+                    <option key={v.id} value={v.languageCode}>
+                      {getLanguageMeta(v.languageCode).nameEn}
+                      {verified ? ' ✓' : ' (Needs Review)'}
+                    </option>
+                  );
+                })
               ) : (
-                <option value="en">English</option>
+                <option value="en">English (Generate content first)</option>
               )}
             </select>
 
@@ -552,7 +579,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {oppJobs.map((job) => {
-                    const ver = oppVersions.find((v) => v.id === job.contentVersionId);
+                    const ver = findVersionForJob(job);
                     const isReviewed = Boolean(
                       ver && (ver.manuallyReviewed || ver.translationConfidence === 'verified'),
                     );
@@ -567,7 +594,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                           {getLanguageMeta(job.languageCode).nameEn}
                           {!isReviewed && (
                             <span className="ml-1.5 text-[10px] text-amber-700 font-semibold">
-                              (Unreviewed)
+                              {ver ? '(Needs Verification)' : '(No Version Generated)'}
                             </span>
                           )}
                         </td>
@@ -656,6 +683,17 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {oppJobs.some((j) => {
+            const ver = findVersionForJob(j);
+            return !ver || (!ver.manuallyReviewed && ver.translationConfidence !== 'verified');
+          }) && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-2.5 text-xs">
+              <strong>Why Approve / Publish is hidden on a row:</strong> Each language version must exist and be verified first. Go to{' '}
+              <strong>Translation Centre</strong> (translate & click <strong>Mark Verified</strong>) or{' '}
+              <strong>Preview & Approval</strong> (click <strong>Approve Version</strong>), then return here.
             </div>
           )}
         </div>
