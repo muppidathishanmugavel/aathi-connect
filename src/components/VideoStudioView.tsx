@@ -13,7 +13,8 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
+import { getLanguageMeta } from '../data/indianLanguages';
+import { LanguageSelectOptions } from './LanguageSelectOptions';
 import {
   getSupportedVideoMimeType,
   previewWebSpeech,
@@ -354,11 +355,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               onChange={(e) => setLang(e.target.value as LanguageCode)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
-              {ALL_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.nameEn} ({l.nameNative})
-                </option>
-              ))}
+              <LanguageSelectOptions />
             </select>
           </div>
 

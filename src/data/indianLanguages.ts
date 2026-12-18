@@ -39,6 +39,16 @@ export const ALL_LANGUAGES: LanguageMeta[] = [
   { code: 'sat', nameEn: 'Santali', nameNative: 'ᱥᱟᱱᱛᱟᱲᱤ', script: 'Ol Chiki', isRtl: false, isScheduledIndian: true, phase1Supported: false, phase2Supported: true, fontFamily: '"Noto Sans Ol Chiki", "Noto Sans", sans-serif', sampleGreeting: 'ᱥᱟᱱᱟᱢ ᱠᱚ ᱞᱟᱹᱜᱤᱫ' },
 ];
 
+export const CORE_LANGUAGE_CODES: readonly LanguageCode[] = ['ta', 'en', 'ml', 'te', 'kn', 'hi'];
+
+export const CORE_LANGUAGES: LanguageMeta[] = CORE_LANGUAGE_CODES.map(
+  (code) => ALL_LANGUAGES.find((l) => l.code === code)!,
+);
+
+export const OTHER_LANGUAGES: LanguageMeta[] = ALL_LANGUAGES.filter(
+  (l) => !CORE_LANGUAGE_CODES.includes(l.code),
+);
+
 export function getLanguageMeta(code: string): LanguageMeta {
   return ALL_LANGUAGES.find((l) => l.code === code) ?? ALL_LANGUAGES[0];
 }

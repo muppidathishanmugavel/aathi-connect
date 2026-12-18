@@ -8,7 +8,13 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
+import {
+  ALL_LANGUAGES,
+  CORE_LANGUAGE_CODES,
+  CORE_LANGUAGES,
+  getLanguageMeta,
+} from '../data/indianLanguages';
+import { LanguageSelectOptions } from './LanguageSelectOptions';
 import { translateContentWithGemini } from '../lib/contentGenerator';
 import type {
   ContentVersion,
@@ -94,14 +100,21 @@ export const TranslationCentreView: React.FC<TranslationCentreViewProps> = ({
   );
 
   const [langSearch, setLangSearch] = useState('');
-  const [selectedTargets, setSelectedTargets] = useState<LanguageCode[]>(['ta', 'hi']);
+  const [showAllLanguages, setShowAllLanguages] = useState(false);
+  const [selectedTargets, setSelectedTargets] = useState<LanguageCode[]>([
+    'ta',
+    'ml',
+    'te',
+    'kn',
+    'hi',
+  ]);
   const [activeEditLang, setActiveEditLang] = useState<LanguageCode>('ta');
   const [translating, setTranslating] = useState(false);
   const [statusLog, setStatusLog] = useState<string | null>(null);
 
   const filteredLanguages = useMemo(() => {
     const q = langSearch.trim().toLowerCase();
-    if (!q) return ALL_LANGUAGES;
+    if (!q) return showAllLanguages ? ALL_LANGUAGES : CORE_LANGUAGES;
     return ALL_LANGUAGES.filter(
       (l) =>
         l.nameEn.toLowerCase().includes(q) ||
@@ -109,7 +122,12 @@ export const TranslationCentreView: React.FC<TranslationCentreViewProps> = ({
         l.script.toLowerCase().includes(q) ||
         l.code.toLowerCase().includes(q),
     );
-  }, [langSearch]);
+  }, [langSearch, showAllLanguages]);
+
+  const readyLangCodes = useMemo(
+    () => new Set<string>(oppVersions.map((v) => v.languageCode)),
+    [oppVersions],
+  );
 
   const activeTargetVersion = oppVersions.find((v) => v.languageCode === activeEditLang) ?? null;
   const activeTargetMeta = getLanguageMeta(activeEditLang);
@@ -253,9 +271,28 @@ export const TranslationCentreView: React.FC<TranslationCentreViewProps> = ({
             type="button"
             onClick={() =>
               setSelectedTargets(
-                ALL_LANGUAGES.filter((l) => l.code !== sourceVersion.languageCode).map((l) => l.code),
+                CORE_LANGUAGE_CODES.filter((c) => c !== sourceVersion.languageCode),
               )
             }
+            className="text-xs font-bold px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white cursor-pointer"
+          >
+            Core 6 Preset (TA • EN • ML • TE • KN • HI)
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAllLanguages((prev) => !prev)}
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
+          >
+            {showAllLanguages ? 'Show Core 6 Only' : 'Show All 23 Languages'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShowAllLanguages(true);
+              setSelectedTargets(
+                ALL_LANGUAGES.filter((l) => l.code !== sourceVersion.languageCode).map((l) => l.code),
+              );
+            }}
             className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer"
           >
             Select All 22 Languages
@@ -366,11 +403,7 @@ export const TranslationCentreView: React.FC<TranslationCentreViewProps> = ({
               onChange={(e) => setActiveEditLang(e.target.value as LanguageCode)}
               className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold bg-white"
             >
-              {ALL_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.nameEn} ({l.nameNative}) {oppVersions.some((v) => v.languageCode === l.code) ? '✓' : ''}
-                </option>
-              ))}
+              <LanguageSelectOptions readyCodes={readyLangCodes} readySuffix=" ✓" />
             </select>
 
             {activeTargetVersion && (

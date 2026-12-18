@@ -10,7 +10,8 @@ import {
   Save,
   Sparkles,
 } from 'lucide-react';
-import { ALL_LANGUAGES, getLanguageMeta } from '../data/indianLanguages';
+import { getLanguageMeta } from '../data/indianLanguages';
+import { LanguageSelectOptions } from './LanguageSelectOptions';
 import { AATHI_PROFILES } from '../data/uiStrings';
 import { translateContentWithGemini } from '../lib/contentGenerator';
 import {
@@ -371,23 +372,23 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
 
         <div>
           <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-            Poster Language (All 23 Languages)
+            Poster Language (Core 6 first)
           </label>
           <select
             value={lang}
             onChange={(e) => setLang(e.target.value as LanguageCode)}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
           >
-            {ALL_LANGUAGES.map((l) => {
-              const hasVer = contentVersions.some(
-                (v) => v.opportunityId === activeOpp.id && v.languageCode === l.code,
-              );
-              return (
-                <option key={l.code} value={l.code}>
-                  {l.nameEn} ({l.nameNative}){hasVer ? ' ✓ Ready' : ''}
-                </option>
-              );
-            })}
+            <LanguageSelectOptions
+              readyCodes={
+                new Set(
+                  contentVersions
+                    .filter((v) => v.opportunityId === activeOpp.id)
+                    .map((v) => v.languageCode),
+                )
+              }
+              readySuffix=" ✓ Ready"
+            />
           </select>
         </div>
 

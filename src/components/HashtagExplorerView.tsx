@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Copy, Hash, Info, Plus, Sparkles, X } from 'lucide-react';
-import { ALL_LANGUAGES } from '../data/indianLanguages';
+import { LanguageSelectOptions } from './LanguageSelectOptions';
 import { generateSmartHashtags } from '../lib/hashtagEngine';
 import type {
   ContentVersion,
@@ -133,11 +133,7 @@ export const HashtagExplorerView: React.FC<HashtagExplorerViewProps> = ({
             onChange={(e) => setLang(e.target.value as LanguageCode)}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
           >
-            {ALL_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.nameEn} ({l.nameNative})
-              </option>
-            ))}
+            <LanguageSelectOptions />
           </select>
         </div>
 

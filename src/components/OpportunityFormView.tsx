@@ -8,7 +8,7 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import { ALL_LANGUAGES } from '../data/indianLanguages';
+import { ALL_LANGUAGES, CORE_LANGUAGE_CODES, CORE_LANGUAGES } from '../data/indianLanguages';
 import { INDIAN_STATES, getLocationRecommendation } from '../data/indianStates';
 import { CATEGORY_LABELS, WRITING_STYLE_LABELS } from '../data/uiStrings';
 import { cleanMarkdownInline } from '../lib/contentGenerator';
@@ -84,6 +84,7 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
 }) => {
   const [form, setForm] = useState<Opportunity>(initialOpportunity ?? createEmptyOpportunity());
   const [langSearch, setLangSearch] = useState('');
+  const [showAllLanguages, setShowAllLanguages] = useState(false);
   const [useEdgeAi, setUseEdgeAi] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,14 +102,14 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
 
   const filteredLanguages = useMemo(() => {
     const q = langSearch.trim().toLowerCase();
-    if (!q) return ALL_LANGUAGES;
+    if (!q) return showAllLanguages ? ALL_LANGUAGES : CORE_LANGUAGES;
     return ALL_LANGUAGES.filter(
       (l) =>
         l.nameEn.toLowerCase().includes(q) ||
         l.nameNative.toLowerCase().includes(q) ||
         l.code.toLowerCase().includes(q),
     );
-  }, [langSearch]);
+  }, [langSearch, showAllLanguages]);
 
   function updateField<K extends keyof Opportunity>(key: K, value: Opportunity[K]) {
     setForm((prev) => ({
@@ -669,11 +670,20 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Quick Target Languages ({form.targetLanguages.length} selected)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Core 6 Target Languages ({form.targetLanguages.length} selected)
+              </label>
+              <button
+                type="button"
+                onClick={() => updateField('targetLanguages', [...CORE_LANGUAGE_CODES])}
+                className="text-[11px] font-bold text-teal-700 hover:underline cursor-pointer"
+              >
+                Select All Core 6
+              </button>
+            </div>
             <div className="flex flex-wrap gap-2 pt-1">
-              {(['en', 'ta', 'hi', 'ml', 'te', 'kn'] as const).map((code) => {
+              {CORE_LANGUAGE_CODES.map((code) => {
                 const active = form.targetLanguages.includes(code);
                 const meta = ALL_LANGUAGES.find((l) => l.code === code);
                 return (
@@ -698,9 +708,20 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
         {/* Searchable 22 Scheduled Indian Languages + English Selector */}
         <div className="border-t border-slate-100 pt-3 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-slate-700">
-              All 22 Scheduled Indian Languages + English (Click to toggle)
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-semibold text-slate-700">
+                {showAllLanguages
+                  ? 'All 22 Scheduled Indian Languages + English'
+                  : 'Core 6 Languages (Expand or search for all 23)'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowAllLanguages((prev) => !prev)}
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+              >
+                {showAllLanguages ? 'Core 6 only' : 'Show all 23'}
+              </button>
+            </div>
             <div className="relative w-full sm:w-64">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
               <input
