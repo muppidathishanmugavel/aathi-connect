@@ -94,6 +94,13 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
   const [hintNotice, setHintNotice] = useState<string | null>(null);
 
   const missingFields = useMemo(() => detectMissingOpportunityFields(form), [form]);
+  const hasStartedContent = Boolean(
+    form.title.trim() ||
+      form.organisationName.trim() ||
+      form.description.trim() ||
+      form.applicationUrl.trim() ||
+      form.sourceUrl.trim(),
+  );
   const locationAdvice = useMemo(
     () => getLocationRecommendation(form.selectedStateCode),
     [form.selectedStateCode],
@@ -391,7 +398,15 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           rows={4}
           value={rawPasteText}
           onChange={(e) => setRawPasteText(e.target.value)}
-          placeholder="Paste raw WhatsApp forward, job alert, or official notification here…"
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData('text');
+            if (pasted.trim().length >= 25 && !form.title.trim() && !form.description.trim()) {
+              setTimeout(() => {
+                void handleParseRawInput(pasted);
+              }, 0);
+            }
+          }}
+          placeholder="Paste raw WhatsApp forward, job alert, or official notification here (auto-fills automatically on paste)…"
           className="w-full rounded-xl border border-teal-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed focus:ring-2 focus:ring-teal-600 focus:outline-none"
         />
 
@@ -445,20 +460,6 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           />
         </div>
       </div>
-
-      {/* Missing facts alert */}
-      {missingFields.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl p-4 text-xs space-y-1">
-          <p className="font-bold flex items-center gap-1.5">
-            <AlertCircle className="w-4 h-4 text-amber-700" />
-            Missing Fact Check ({missingFields.length} field{missingFields.length > 1 ? 's' : ''})
-          </p>
-          <p>
-            AI and templates will never invent missing facts. Please fill or verify:{' '}
-            <strong>{missingFields.join(' • ')}</strong>
-          </p>
-        </div>
-      )}
 
       {/* Core Details */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
@@ -903,6 +904,20 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Missing facts alert (shown once user starts entering or importing content) */}
+      {hasStartedContent && missingFields.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-2xl p-4 text-xs space-y-1">
+          <p className="font-bold flex items-center gap-1.5">
+            <AlertCircle className="w-4 h-4 text-amber-700" />
+            Missing Fact Check ({missingFields.length} field{missingFields.length > 1 ? 's' : ''})
+          </p>
+          <p>
+            AI and templates will never invent missing facts. Please fill or verify:{' '}
+            <strong>{missingFields.join(' • ')}</strong>
+          </p>
+        </div>
+      )}
 
       {/* Generation Mode & Submit */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
