@@ -23,6 +23,31 @@ interface PublishPayload {
   youtubeVisibility?: 'public' | 'unlisted' | 'private';
 }
 
+function sanitizeYouTubeText(input: string, maxChars: number, maxBytes = maxChars * 4): string {
+  // YouTube Data API v3 rejects < / >, control characters, unpaired surrogates, and >5000 char/byte metadata.
+  const noControl = Array.from(input.replace(/\r\n?/g, '\n'))
+    .filter((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      return cp === 9 || cp === 10 || (cp >= 32 && cp !== 127);
+    })
+    .join('');
+
+  const cleaned = noControl
+    .replace(/->/g, '→')
+    .replace(/<-/g, '←')
+    .replace(/[<>]/g, '')
+    .trim();
+
+  const encoder = new TextEncoder();
+  const codePoints = Array.from(cleaned).slice(0, maxChars);
+  let out = codePoints.join('').trim();
+  while (out.length > 0 && encoder.encode(out).length > maxBytes) {
+    codePoints.pop();
+    out = codePoints.join('').trim();
+  }
+  return out;
+}
+
 async function getYouTubeAccessToken(
   clientId: string,
   clientSecret: string,
@@ -312,6 +337,11 @@ Deno.serve(async (req) => {
 
         const accessToken = await getYouTubeAccessToken(ytClientId, ytClientSecret, ytRefreshToken);
 
+        const safeTitle =
+          sanitizeYouTubeText(body.youtubeTitle || 'Aathi Connect Opportunity', 100, 100) ||
+          'Aathi Connect Opportunity';
+        const safeDescription = sanitizeYouTubeText(body.youtubeDescription || '', 4800, 4800);
+
         // Initiate YouTube Data API v3 Resumable Upload
         const initRes = await fetch(
           'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
@@ -325,8 +355,8 @@ Deno.serve(async (req) => {
             },
             body: JSON.stringify({
               snippet: {
-                title: (body.youtubeTitle || 'Aathi Connect Opportunity').slice(0, 100),
-                description: body.youtubeDescription || '',
+                title: safeTitle,
+                description: safeDescription,
                 categoryId: '27', // Education
               },
               status: {
