@@ -44,6 +44,21 @@ async function getYouTubeAccessToken(
   return String(data.access_token);
 }
 
+async function resolvePageAccessToken(pageId: string, token: string): Promise<string> {
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v22.0/${pageId}?fields=access_token&access_token=${encodeURIComponent(token)}`,
+    );
+    const data = await res.json();
+    if (res.ok && typeof data?.access_token === 'string' && data.access_token.length > 10) {
+      return data.access_token;
+    }
+  } catch {
+    // Fall back to provided token if already a Page token
+  }
+  return token;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -139,14 +154,16 @@ Deno.serve(async (req) => {
           );
         }
 
+        const pageToken = await resolvePageAccessToken(metaPageId, metaPageToken);
+
         // If an imageUrl is supplied, publish as a Page Photo; otherwise publish to Page Feed
         const endpoint = body.imageUrl
           ? `https://graph.facebook.com/v22.0/${metaPageId}/photos`
           : `https://graph.facebook.com/v22.0/${metaPageId}/feed`;
 
         const payload = body.imageUrl
-          ? { url: body.imageUrl, caption: body.caption ?? '', access_token: metaPageToken }
-          : { message: body.caption ?? '', access_token: metaPageToken };
+          ? { url: body.imageUrl, caption: body.caption ?? '', access_token: pageToken }
+          : { message: body.caption ?? '', access_token: pageToken };
 
         const fbRes = await fetch(endpoint, {
           method: 'POST',
