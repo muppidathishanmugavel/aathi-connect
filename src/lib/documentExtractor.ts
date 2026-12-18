@@ -1,7 +1,13 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { detectLanguageFromText } from '../data/indianLanguages';
-import type { LanguageCode, Opportunity, SourceDocument } from '../types/studio';
+import { INDIAN_STATES } from '../data/indianStates';
+import type {
+  LanguageCode,
+  Opportunity,
+  OpportunityCategory,
+  SourceDocument,
+} from '../types/studio';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -161,4 +167,281 @@ export function detectMissingOpportunityFields(opp: Partial<Opportunity>): strin
     missing.push('Location details (state / district / city)');
   }
   return missing;
+}
+
+export interface ParsedRawOpportunity {
+  title: string;
+  organisationName: string;
+  category: OpportunityCategory;
+  description: string;
+  sourceUrl: string;
+  applicationUrl: string;
+  eligibility: string;
+  qualification: string;
+  ageLimit: string;
+  fees: string;
+  importantDates: string;
+  applicationDeadline: string;
+  benefits: string;
+  requiredDocuments: string;
+  contactPerson: string;
+  contactMobile: string;
+  contactEmail: string;
+  locationScope: Opportunity['locationScope'];
+  selectedStateCode: string;
+  locationDetails: string;
+  sourceLanguage: LanguageCode;
+  tags: string[];
+}
+
+function stripMessageDecorators(line: string): string {
+  return line
+    .replace(/^[\s*\-_•·▪◦👉🔗📌📢🔴🟢✅🎓📍📅💰💳🏛⚡🌟🔥▶]+/gu, '')
+    .replace(/\*+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function classifyOpportunityCategory(text: string): OpportunityCategory {
+  const lower = text.toLowerCase();
+  if (/\b(internship|apprentice|apprenticeship|trainee)\b/.test(lower)) {
+    return 'internship_apprenticeship';
+  }
+  if (/\b(scholarship|fellowship|financial aid|merit award|freeship)\b/.test(lower)) {
+    return 'scholarship_education';
+  }
+  if (/\b(recruitment|vacancy|vacancies|walk-in|hiring|job opening|notification.*post|tnpsc|upsc|ssc|rrb)\b/.test(lower)) {
+    return 'job_recruitment';
+  }
+  if (/\b(free course|certification course|mooc|nptel|swayam|online course|bootcamp|workshop)\b/.test(lower)) {
+    return 'free_course_training';
+  }
+  if (/\b(skill development|skill training|vocational|naan mudhalvan|pmkvy|nsdc|upskill)\b/.test(lower)) {
+    return 'skill_development';
+  }
+  if (/\b(scheme|yojana|welfare|subsidy|pension|ration|government announcement|govt scheme)\b/.test(lower)) {
+    return 'government_scheme';
+  }
+  if (/\b(volunteer|camp|nss|ncc|youth programme|hackathon|conclave|summit|leadership)\b/.test(lower)) {
+    return 'youth_programme_event';
+  }
+  if (/\b(career guidance|resume|interview prep|employability|counselling)\b/.test(lower)) {
+    return 'career_guidance';
+  }
+  return 'public_awareness';
+}
+
+function tryParseDeadlineIso(text: string): string {
+  const isoMatch = text.match(/\b(202[5-9]|203\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
+  if (isoMatch) return isoMatch[0];
+
+  const dmyMatch = text.match(/\b(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-2])[/-](202[5-9]|203\d)\b/);
+  if (dmyMatch) {
+    const [, d, m, y] = dmyMatch;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  const monthMap: Record<string, string> = {
+    jan: '01', january: '01', feb: '02', february: '02', mar: '03', march: '03',
+    apr: '04', april: '04', may: '05', jun: '06', june: '06',
+    jul: '07', july: '07', aug: '08', august: '08', sep: '09', sept: '09', september: '09',
+    oct: '10', october: '10', nov: '11', november: '11', dec: '12', december: '12',
+  };
+  const namedMatch = text.match(
+    /\b(\d{1,2})\s+(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december),?\s+(202[5-9]|203\d)\b/i,
+  );
+  if (namedMatch) {
+    const [, d, mon, y] = namedMatch;
+    return `${y}-${monthMap[mon.toLowerCase()] ?? '01'}-${d.padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function detectLocationFromRaw(text: string): {
+  locationScope: Opportunity['locationScope'];
+  selectedStateCode: string;
+  locationDetails: string;
+} {
+  const lower = text.toLowerCase();
+  if (/\b(all india|pan india|across india|nationwide|any state)\b/.test(lower)) {
+    return { locationScope: 'all_india', selectedStateCode: 'ALL', locationDetails: 'All India' };
+  }
+
+  for (const st of INDIAN_STATES) {
+    if (st.code === 'ALL') continue;
+    const shortName = st.nameEn.replace(/\s*\([^)]*\)/g, '').toLowerCase();
+    if (shortName && new RegExp(`\\b${shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower)) {
+      const matchedDistricts = st.sampleDistricts.filter((d) => {
+        const cleanDist = d.replace(/\s*\([^)]*\)/g, '').toLowerCase();
+        return cleanDist.length > 2 && lower.includes(cleanDist);
+      });
+      return {
+        locationScope: matchedDistricts.length > 0 ? 'district' : 'state',
+        selectedStateCode: st.code,
+        locationDetails:
+          matchedDistricts.length > 0 ? matchedDistricts.join(', ') : st.nameEn.replace(/\s*\([^)]*\)/g, ''),
+      };
+    }
+    for (const dist of st.sampleDistricts) {
+      const cleanDist = dist.replace(/\s*\([^)]*\)/g, '');
+      if (cleanDist.length > 3 && new RegExp(`\\b${cleanDist.toLowerCase()}\\b`).test(lower)) {
+        return {
+          locationScope: 'district',
+          selectedStateCode: st.code,
+          locationDetails: cleanDist,
+        };
+      }
+    }
+  }
+
+  return { locationScope: 'state', selectedStateCode: 'IN-TN', locationDetails: '' };
+}
+
+/**
+ * Deterministically parses a raw pasted WhatsApp message / circular into structured opportunity
+ * fields and relevant tags without inventing facts.
+ */
+export function parseRawOpportunityText(rawText: string): ParsedRawOpportunity {
+  const hints = extractFactualHintsFromText(rawText);
+  const rawLines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const labelMap: Record<string, string> = {};
+  const bodyLines: string[] = [];
+
+  for (const rawLine of rawLines) {
+    const cleaned = stripMessageDecorators(rawLine);
+    if (!cleaned) continue;
+    const match = cleaned.match(/^([A-Za-z][A-Za-z\s/&()-]{1,32})\s*[:\-–]\s*(.+)$/);
+    if (match) {
+      const key = match[1].trim().toLowerCase();
+      const val = match[2].trim();
+      if (val && !key.startsWith('http')) {
+        labelMap[key] = labelMap[key] ? `${labelMap[key]}; ${val}` : val;
+      }
+    }
+    if (!/^#\S+(\s+#\S+)*$/.test(cleaned)) {
+      bodyLines.push(cleaned);
+    }
+  }
+
+  const pickLabel = (...keys: string[]): string => {
+    for (const k of keys) {
+      for (const [lk, lv] of Object.entries(labelMap)) {
+        if (lk === k || lk.includes(k)) return lv;
+      }
+    }
+    return '';
+  };
+
+  const firstContentLine =
+    bodyLines.find((l) => !/^https?:\/\//i.test(l) && l.length >= 6) ?? '';
+
+  const title = (
+    pickLabel('title', 'opportunity', 'role', 'position', 'post', 'scheme', 'programme', 'program') ||
+    firstContentLine
+  ).slice(0, 140);
+
+  const orgKeywordLine =
+    bodyLines.find((l) =>
+      /\b(university|college|hospital|institute|corporation|ministry|department|commission|board|academy|foundation|council|mission|tnpsc|upsc|aicte|nsdc|iit|nit|aiims)\b/i.test(
+        l,
+      ),
+    ) ?? '';
+
+  const orgFromHost = (() => {
+    const url = hints.urls[0];
+    if (!url) return '';
+    try {
+      const host = new URL(url).hostname.replace(/^www\./, '');
+      return host.split('.')[0].toUpperCase();
+    } catch {
+      return '';
+    }
+  })();
+
+  const organisationName = (
+    pickLabel('organisation', 'organization', 'org', 'company', 'department', 'ministry', 'hospital', 'institute', 'university', 'conducted by', 'hosted by', 'by') ||
+    (orgKeywordLine && orgKeywordLine !== title ? orgKeywordLine : '') ||
+    orgFromHost
+  ).slice(0, 120);
+
+  const applyLine = pickLabel('apply', 'registration', 'register', 'application link', 'form');
+  const applyUrlInLine = applyLine.match(/https?:\/\/[^\s)>"']+/i)?.[0] ?? '';
+  const applicationUrl = applyUrlInLine || hints.urls[0] || '';
+  const sourceUrl = hints.urls.find((u) => u !== applicationUrl) || hints.urls[0] || '';
+
+  const eligibility = pickLabel('eligibility', 'who can apply', 'open to', 'for whom');
+  const qualification = pickLabel('qualification', 'education', 'degree', 'stream');
+  const ageLimit =
+    pickLabel('age limit', 'age') ||
+    (rawText.match(/\bage\s*(?:limit)?\s*[:-]?\s*(\d{2}\s*(?:to|-|–)\s*\d{2}\s*(?:years|yrs)?)/i)?.[1] ?? '');
+
+  let fees = pickLabel('fee', 'fees', 'application fee', 'cost');
+  if (!fees && /\b(free of cost|no fee|zero fee|free training|free course|no application fee|free entry)\b/i.test(rawText)) {
+    fees = 'Free';
+  }
+
+  const deadlineLine = pickLabel('deadline', 'last date', 'closing date', 'apply before', 'apply by', 'due date');
+  const importantDates =
+    pickLabel('important dates', 'dates', 'schedule', 'duration', 'date') || deadlineLine;
+  const applicationDeadline = tryParseDeadlineIso(`${deadlineLine} ${rawText}`);
+
+  const benefits = pickLabel('benefit', 'benefits', 'stipend', 'salary', 'remuneration', 'reward', 'certificate');
+  const requiredDocuments = pickLabel('documents', 'required documents', 'docs');
+  const contactPerson = pickLabel('contact person', 'coordinator', 'helpline');
+
+  const explicitLoc = pickLabel('location', 'venue', 'place', 'city', 'district', 'state');
+  const detectedLoc = detectLocationFromRaw(`${explicitLoc} ${rawText}`);
+  const locationDetails = explicitLoc || detectedLoc.locationDetails;
+
+  const explicitHashtags = Array.from(rawText.matchAll(/#([A-Za-z0-9_]{2,35})/g)).map((m) => m[1]);
+  const category = classifyOpportunityCategory(rawText);
+  const autoTagPool = [
+    ...explicitHashtags,
+    category === 'internship_apprenticeship'
+      ? 'InternshipIndia'
+      : category === 'scholarship_education'
+        ? 'ScholarshipIndia'
+        : category === 'job_recruitment'
+          ? 'GovtJobsIndia'
+          : category === 'free_course_training'
+            ? 'FreeCourses'
+            : category === 'skill_development'
+              ? 'SkillDevelopment'
+              : category === 'government_scheme'
+                ? 'GovernmentSchemes'
+                : category === 'youth_programme_event'
+                  ? 'YouthOpportunities'
+                  : 'CareerGuidance',
+    fees.toLowerCase() === 'free' ? 'FreeOpportunity' : '',
+    locationDetails ? locationDetails.split(',')[0].replace(/\s+/g, '') : '',
+  ].filter(Boolean);
+
+  return {
+    title,
+    organisationName,
+    category,
+    description: bodyLines.join('\n').slice(0, 2500),
+    sourceUrl,
+    applicationUrl,
+    eligibility,
+    qualification,
+    ageLimit,
+    fees,
+    importantDates,
+    applicationDeadline,
+    benefits,
+    requiredDocuments,
+    contactPerson,
+    contactMobile: hints.phones[0] ?? '',
+    contactEmail: hints.emails[0] ?? '',
+    locationScope: detectedLoc.locationScope,
+    selectedStateCode: detectedLoc.selectedStateCode,
+    locationDetails,
+    sourceLanguage: hints.detectedLanguage,
+    tags: Array.from(new Set(autoTagPool)).slice(0, 8),
+  };
 }

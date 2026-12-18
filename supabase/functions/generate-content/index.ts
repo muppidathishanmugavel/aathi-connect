@@ -36,11 +36,12 @@ const LANGUAGE_MAP: Record<string, { name: string; script: string; rtl?: boolean
 };
 
 interface GenerateRequest {
-  mode?: 'generate' | 'translate';
-  opportunity: Record<string, unknown>;
+  mode?: 'generate' | 'translate' | 'parse_raw';
+  opportunity?: Record<string, unknown>;
   sourceContent?: Record<string, unknown>;
+  rawText?: string;
   sourceLanguage?: string;
-  targetLanguage: string;
+  targetLanguage?: string;
   writingStyle?: string;
   locationLabel?: string;
 }
@@ -152,9 +153,18 @@ Return STRICT JSON with exact keys:
 short_headline, detailed_post, instagram_caption, facebook_description, youtube_title, youtube_description, whatsapp_message, telegram_message, dates_eligibility_summary, call_to_action, hashtags (array of 5-8 strings), seo_keywords (array of 5-8 strings), short_poster_text, website_blog_article, translation_confidence ("high" | "needs_review" | "uncertain"), quality_warning (string or null).`;
 
     const promptText =
-      mode === 'translate' && body.sourceContent
-        ? `${sharedRules}\n\nTASK: Translate and naturally localize the following verified source content from "${body.sourceLanguage ?? 'en'}" into "${targetMeta.name}" while preserving every factual detail, URL, phone number, and date.\n\nOpportunity Reference:\n${JSON.stringify(body.opportunity, null, 2)}\n\nSource Content JSON:\n${JSON.stringify(body.sourceContent, null, 2)}`
-        : `${sharedRules}\n\nTASK: Convert the following verified opportunity record into platform-ready content in "${targetMeta.name}".\n\nOpportunity JSON:\n${JSON.stringify(body.opportunity, null, 2)}`;
+      mode === 'parse_raw' && body.rawText
+        ? `STRICT FACTUAL EXTRACTION RULES:
+1. Extract ONLY facts explicitly stated in the raw message below. NEVER guess or invent missing dates, fees, eligibility, URLs, or phone numbers — return "" for any missing field.
+2. Preserve URLs, dates, fees, mobile numbers, and official organisation names verbatim.
+3. Return STRICT JSON with exact keys:
+   title, organisationName, category (one of "government_scheme"|"internship_apprenticeship"|"job_recruitment"|"free_course_training"|"skill_development"|"scholarship_education"|"youth_programme_event"|"career_guidance"|"public_awareness"), description (clean well-formatted summary in original language), sourceUrl, applicationUrl, eligibility, qualification, ageLimit, fees, importantDates, applicationDeadline ("YYYY-MM-DD" or ""), benefits, requiredDocuments, contactPerson, contactMobile, contactEmail, locationScope ("all_india"|"state"|"district"|"city"), selectedStateCode (e.g. "ALL", "IN-TN", "IN-DL", "IN-KL", "IN-KA", "IN-AP", "IN-TG", "IN-MH"), locationDetails, tags (array of 5-8 relevant keyword tags without leading #).
+
+RAW MESSAGE TO STRUCTURE:
+${body.rawText.slice(0, 6000)}`
+        : mode === 'translate' && body.sourceContent
+          ? `${sharedRules}\n\nTASK: Translate and naturally localize the following verified source content from "${body.sourceLanguage ?? 'en'}" into "${targetMeta.name}" while preserving every factual detail, URL, phone number, and date.\n\nOpportunity Reference:\n${JSON.stringify(body.opportunity ?? {}, null, 2)}\n\nSource Content JSON:\n${JSON.stringify(body.sourceContent, null, 2)}`
+          : `${sharedRules}\n\nTASK: Convert the following verified opportunity record into platform-ready content in "${targetMeta.name}".\n\nOpportunity JSON:\n${JSON.stringify(body.opportunity ?? {}, null, 2)}`;
 
     let lastStatus = 502;
     let lastDetail = '';

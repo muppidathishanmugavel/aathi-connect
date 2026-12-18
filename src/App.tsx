@@ -382,18 +382,23 @@ export function App() {
   }
 
   const copy = UI_COPY[uiLang];
-  const navItems: { id: ActiveTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  const navItems: {
+    id: ActiveTab;
+    step?: number;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
     { id: 'dashboard', label: copy.nav.dashboard, icon: LayoutDashboard },
-    { id: 'create', label: copy.nav.create, icon: FilePlus2 },
-    { id: 'translations', label: copy.nav.translations, icon: Languages },
-    { id: 'poster', label: copy.nav.posterStudio, icon: ImageIcon },
-    { id: 'videos', label: copy.nav.videoStudio, icon: Film },
-    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
-    { id: 'locations', label: copy.nav.locations, icon: MapPin },
-    { id: 'publishing', label: copy.nav.publishing, icon: Send },
-    { id: 'calendar', label: copy.nav.calendar, icon: Calendar },
-    { id: 'policy', label: copy.nav.policy, icon: Scale },
-    { id: 'review', label: copy.nav.contentReview, icon: CheckSquare },
+    { id: 'create', step: 1, label: copy.nav.create, icon: FilePlus2 },
+    { id: 'translations', step: 2, label: copy.nav.translations, icon: Languages },
+    { id: 'locations', step: 3, label: copy.nav.locations, icon: MapPin },
+    { id: 'hashtags', step: 4, label: copy.nav.hashtags, icon: Hash },
+    { id: 'poster', step: 5, label: copy.nav.posterStudio, icon: ImageIcon },
+    { id: 'videos', step: 6, label: copy.nav.videoStudio, icon: Film },
+    { id: 'review', step: 7, label: copy.nav.contentReview, icon: CheckSquare },
+    { id: 'policy', step: 8, label: copy.nav.policy, icon: Scale },
+    { id: 'publishing', step: 9, label: copy.nav.publishing, icon: Send },
+    { id: 'calendar', step: 10, label: copy.nav.calendar, icon: Calendar },
     { id: 'library', label: copy.nav.library, icon: FolderKanban },
     { id: 'settings', label: copy.nav.settings, icon: Settings },
   ];
@@ -435,7 +440,16 @@ export function App() {
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate flex-1 text-left">{item.label}</span>
+                {item.step !== undefined && (
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                      active ? 'bg-teal-900 text-teal-100' : 'bg-teal-900/60 text-teal-300'
+                    }`}
+                  >
+                    {item.step}
+                  </span>
+                )}
               </button>
             );
           })}

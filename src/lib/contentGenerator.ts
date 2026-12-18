@@ -628,3 +628,34 @@ export async function translateContentWithGemini(
     };
   }
 }
+
+export async function parseRawOpportunityWithAi(
+  rawText: string,
+  useAi: boolean,
+): Promise<{ parsed: Partial<import('./documentExtractor').ParsedRawOpportunity> | null; usedAi: boolean; note?: string }> {
+  if (!useAi || !supabase || !navigator.onLine || !rawText.trim()) {
+    return { parsed: null, usedAi: false };
+  }
+  try {
+    const { data, error } = await supabase.functions.invoke('generate-content', {
+      body: {
+        mode: 'parse_raw',
+        rawText: rawText.slice(0, 6000),
+      },
+    });
+    if (!error && data?.data && typeof data.data === 'object') {
+      return {
+        parsed: data.data as Partial<import('./documentExtractor').ParsedRawOpportunity>,
+        usedAi: true,
+      };
+    }
+    const detail = error ? await extractEdgeErrorMessage(error) : 'AI parser unavailable';
+    return { parsed: null, usedAi: false, note: detail };
+  } catch (err) {
+    return {
+      parsed: null,
+      usedAi: false,
+      note: err instanceof Error ? err.message : 'AI parser unavailable',
+    };
+  }
+}

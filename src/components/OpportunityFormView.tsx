@@ -11,10 +11,10 @@ import {
 import { ALL_LANGUAGES, CORE_LANGUAGE_CODES, CORE_LANGUAGES } from '../data/indianLanguages';
 import { INDIAN_STATES, getLocationRecommendation } from '../data/indianStates';
 import { CATEGORY_LABELS, WRITING_STYLE_LABELS } from '../data/uiStrings';
-import { cleanMarkdownInline } from '../lib/contentGenerator';
+import { cleanMarkdownInline, parseRawOpportunityWithAi } from '../lib/contentGenerator';
 import {
   detectMissingOpportunityFields,
-  extractFactualHintsFromText,
+  parseRawOpportunityText,
   processUploadedDocument,
 } from '../lib/documentExtractor';
 import type {
@@ -83,9 +83,12 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
   onGenerateContent,
 }) => {
   const [form, setForm] = useState<Opportunity>(initialOpportunity ?? createEmptyOpportunity());
+  const [rawPasteText, setRawPasteText] = useState('');
+  const [parsingRaw, setParsingRaw] = useState(false);
+  const [tagDraft, setTagDraft] = useState('');
   const [langSearch, setLangSearch] = useState('');
   const [showAllLanguages, setShowAllLanguages] = useState(false);
-  const [useEdgeAi, setUseEdgeAi] = useState(false);
+  const [useEdgeAi, setUseEdgeAi] = useState(canUseEdgeAi && isOnline);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hintNotice, setHintNotice] = useState<string | null>(null);
@@ -156,22 +159,86 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
     }
   }
 
-  function applyExtractedHints(doc: SourceDocument) {
+  async function handleParseRawInput(rawInput: string, sourceLabel?: string) {
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      setError('Paste a raw WhatsApp message, circular, or notice first.');
+      return;
+    }
+    setError(null);
+    setParsingRaw(true);
+
+    try {
+      const local = parseRawOpportunityText(trimmed);
+      const aiRes = await parseRawOpportunityWithAi(trimmed, useEdgeAi && canUseEdgeAi && isOnline);
+      const ai = aiRes.parsed ?? {};
+
+      const validCategories = new Set(Object.keys(CATEGORY_LABELS));
+      const pickedCategory =
+        typeof ai.category === 'string' && validCategories.has(ai.category)
+          ? (ai.category as OpportunityCategory)
+          : local.category;
+
+      const validScopes = new Set(['all_india', 'state', 'district', 'city', 'local_area']);
+      const pickedScope =
+        typeof ai.locationScope === 'string' && validScopes.has(ai.locationScope)
+          ? (ai.locationScope as Opportunity['locationScope'])
+          : local.locationScope;
+
+      const pickedState =
+        typeof ai.selectedStateCode === 'string' &&
+        INDIAN_STATES.some((s) => s.code === ai.selectedStateCode)
+          ? ai.selectedStateCode
+          : local.selectedStateCode;
+
+      const mergedTags = Array.from(
+        new Set([
+          ...(Array.isArray(ai.tags) ? ai.tags.map((t) => String(t).replace(/^#/, '').trim()) : []),
+          ...local.tags,
+        ].filter(Boolean)),
+      ).slice(0, 10);
+
+      setForm((prev) => ({
+        ...prev,
+        title: (ai.title?.trim() || local.title || prev.title),
+        organisationName: (ai.organisationName?.trim() || local.organisationName || prev.organisationName),
+        category: pickedCategory,
+        description: (ai.description?.trim() || local.description || prev.description),
+        sourceUrl: (ai.sourceUrl?.trim() || local.sourceUrl || prev.sourceUrl),
+        applicationUrl: (ai.applicationUrl?.trim() || local.applicationUrl || prev.applicationUrl),
+        eligibility: (ai.eligibility?.trim() || local.eligibility || prev.eligibility),
+        qualification: (ai.qualification?.trim() || local.qualification || prev.qualification),
+        ageLimit: (ai.ageLimit?.trim() || local.ageLimit || prev.ageLimit),
+        fees: (ai.fees?.trim() || local.fees || prev.fees),
+        importantDates: (ai.importantDates?.trim() || local.importantDates || prev.importantDates),
+        applicationDeadline: (ai.applicationDeadline?.trim() || local.applicationDeadline || prev.applicationDeadline),
+        benefits: (ai.benefits?.trim() || local.benefits || prev.benefits),
+        requiredDocuments: (ai.requiredDocuments?.trim() || local.requiredDocuments || prev.requiredDocuments),
+        contactPerson: (ai.contactPerson?.trim() || local.contactPerson || prev.contactPerson),
+        contactMobile: (ai.contactMobile?.trim() || local.contactMobile || prev.contactMobile),
+        contactEmail: (ai.contactEmail?.trim() || local.contactEmail || prev.contactEmail),
+        locationScope: pickedScope,
+        selectedStateCode: pickedState,
+        selectedStateCodes: [pickedState],
+        locationDetails: (ai.locationDetails?.trim() || local.locationDetails || prev.locationDetails),
+        sourceLanguage: local.sourceLanguage,
+        manualTrendingKeywords: mergedTags.length > 0 ? mergedTags : prev.manualTrendingKeywords,
+        updatedAt: new Date().toISOString(),
+      }));
+
+      const modeLabel = aiRes.usedAi ? 'Gemini AI + local parser' : 'Smart local parser';
+      const prefix = sourceLabel ? `Extracted from "${sourceLabel}"` : 'Auto-filled from pasted message';
+      setHintNotice(
+        `${prefix} using ${modeLabel} (${mergedTags.length} tag(s) generated). Review the fields below and click GENERATE CONTENT.`,
+      );
+    } finally {
+      setParsingRaw(false);
+    }
+  }
+
+  async function applyExtractedHints(doc: SourceDocument) {
     if (!doc.extractedText.trim()) return;
-    const hints = extractFactualHintsFromText(doc.extractedText);
-    setForm((prev) => ({
-      ...prev,
-      description: prev.description.trim()
-        ? `${prev.description.trim()}\n\n[Extracted from ${doc.fileName}]\n${doc.extractedText.slice(0, 1500)}`
-        : doc.extractedText.slice(0, 2000),
-      sourceUrl: prev.sourceUrl || hints.urls[0] || '',
-      contactEmail: prev.contactEmail || hints.emails[0] || '',
-      contactMobile: prev.contactMobile || hints.phones[0] || '',
-      sourceLanguage: hints.detectedLanguage,
-    }));
-    setHintNotice(
-      `Imported extracted text from "${doc.fileName}" (${hints.urls.length} URL(s), ${hints.phones.length} phone(s), ${hints.emails.length} email(s) found). Please verify every detail.`,
-    );
+    await handleParseRawInput(doc.extractedText, doc.fileName);
   }
 
   function loadTestSample() {
@@ -296,6 +363,88 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           <span>{hintNotice}</span>
         </div>
       )}
+
+      {/* Quick Raw Message Auto-Fill */}
+      <div className="bg-gradient-to-br from-teal-50 via-white to-sky-50 rounded-2xl border border-teal-200 p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-teal-700" />
+              Quick Paste Raw Message (WhatsApp / Circular / Notice)
+            </h3>
+            <p className="text-xs text-slate-600">
+              Paste raw text and click <strong>Auto-Fill Form &amp; Tags</strong> to extract Title, Organisation, Category, Description, Dates, URLs, Location, and Hashtag Keywords automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={parsingRaw || !rawPasteText.trim()}
+            onClick={() => handleParseRawInput(rawPasteText)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            {parsingRaw ? 'Extracting…' : 'Auto-Fill Form & Tags'}
+          </button>
+        </div>
+
+        <textarea
+          rows={4}
+          value={rawPasteText}
+          onChange={(e) => setRawPasteText(e.target.value)}
+          placeholder="Paste raw WhatsApp forward, job alert, or official notification here…"
+          className="w-full rounded-xl border border-teal-200 bg-white px-3.5 py-2.5 text-xs leading-relaxed focus:ring-2 focus:ring-teal-600 focus:outline-none"
+        />
+
+        {(form.manualTrendingKeywords?.length ?? 0) > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-semibold text-slate-600 mr-1">Auto Tags:</span>
+            {form.manualTrendingKeywords?.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-900 text-[11px] font-semibold"
+              >
+                #{tag}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateField(
+                      'manualTrendingKeywords',
+                      (form.manualTrendingKeywords ?? []).filter((t) => t !== tag),
+                    )
+                  }
+                  className="text-teal-700 hover:text-rose-600 cursor-pointer"
+                  title="Remove tag"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-0.5">
+          <input
+            type="text"
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && tagDraft.trim()) {
+                e.preventDefault();
+                const cleaned = tagDraft.replace(/^#/, '').replace(/\s+/g, '');
+                if (cleaned) {
+                  updateField(
+                    'manualTrendingKeywords',
+                    Array.from(new Set([...(form.manualTrendingKeywords ?? []), cleaned])),
+                  );
+                }
+                setTagDraft('');
+              }
+            }}
+            placeholder="Add extra hashtag keyword (press Enter)…"
+            className="flex-1 max-w-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+          />
+        </div>
+      </div>
 
       {/* Missing facts alert */}
       {missingFields.length > 0 && (
