@@ -33,7 +33,7 @@ export const DEFAULT_SOCIAL_ACCOUNTS: SocialAccount[] = [
     id: '00000000-0000-4000-8000-000000000102',
     platform: 'facebook',
     accountLabel: `Facebook Page (${AATHI_PROFILES.facebookName})`,
-    externalAccountId: '61569717320633',
+    externalAccountId: '423150174224336',
     profileUrl: AATHI_PROFILES.facebookUrl,
     connectionStatus: 'disconnected',
     scopes: ['pages_manage_posts', 'pages_read_engagement'],

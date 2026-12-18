@@ -614,7 +614,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES
   ('opportunity-assets', 'opportunity-assets', FALSE, 15728640, ARRAY['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain']),
-  ('generated-posters', 'generated-posters', FALSE, 10485760, ARRAY['image/png', 'image/jpeg', 'image/svg+xml'])
+  ('generated-posters', 'generated-posters', FALSE, 52428800, ARRAY['image/png', 'image/jpeg', 'image/svg+xml', 'video/webm', 'video/mp4'])
 ON CONFLICT (id) DO NOTHING;
 
 CREATE POLICY "storage_admin_assets" ON storage.objects
