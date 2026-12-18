@@ -147,6 +147,7 @@ Deno.serve(async (req) => {
 5. Target Audience Region: ${locationLabel}.
 6. Writing Style: ${writingStyle}.
 7. If you are uncertain about regional idiomatic accuracy (especially for lower-resource Indian languages like Santali, Bodo, Dogri, Kashmiri, Konkani, Maithili, Manipuri, Sindhi), set "translation_confidence" to "uncertain" or "needs_review" and explain in "quality_warning".
+8. In instagram_caption, facebook_description, youtube_description, and whatsapp_message, include a natural 1-line invitation in the target language to join our Telegram channel https://t.me/aathisidea (for Instagram note that the clickable link is also in @aathi_connect bio).
 Return STRICT JSON with exact keys:
 short_headline, detailed_post, instagram_caption, facebook_description, youtube_title, youtube_description, whatsapp_message, telegram_message, dates_eligibility_summary, call_to_action, hashtags (array of 5-8 strings), seo_keywords (array of 5-8 strings), short_poster_text, website_blog_article, translation_confidence ("high" | "needs_review" | "uncertain"), quality_warning (string or null).`;
 

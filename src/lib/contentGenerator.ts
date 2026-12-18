@@ -1,9 +1,61 @@
 import { detectLanguageFromText, getLanguageMeta } from '../data/indianLanguages';
 import { INDIAN_STATES } from '../data/indianStates';
-import { CATEGORY_LABELS } from '../data/uiStrings';
+import { AATHI_PROFILES, CATEGORY_LABELS } from '../data/uiStrings';
 import { generateSmartHashtags } from './hashtagEngine';
 import { supabase } from './supabase';
 import type { ContentVersion, LanguageCode, Opportunity, WritingStyle } from '../types/studio';
+
+const TELEGRAM_INVITE_LINES: Record<
+  'en' | 'ta' | 'ml' | 'te' | 'kn' | 'hi',
+  { ig: string; fb: string }
+> = {
+  en: {
+    ig: `📢 Join our Telegram Channel for instant verified updates: ${AATHI_PROFILES.telegramUrl} (tap link in ${AATHI_PROFILES.instagramHandle} bio)`,
+    fb: `📢 Join our Telegram Channel for instant verified opportunities: ${AATHI_PROFILES.telegramUrl}`,
+  },
+  ta: {
+    ig: `📢 உடனடி சரிபார்க்கப்பட்ட அறிவிப்புகளுக்கு எங்கள் Telegram சேனலில் இணையுங்கள்: ${AATHI_PROFILES.telegramUrl} (லிங்க் ${AATHI_PROFILES.instagramHandle} பயோவிலும் உள்ளது)`,
+    fb: `📢 உடனடி சரிபார்க்கப்பட்ட வாய்ப்பு தகவல்களுக்கு எங்கள் Telegram சேனலில் இணையுங்கள்: ${AATHI_PROFILES.telegramUrl}`,
+  },
+  ml: {
+    ig: `📢 വേഗത്തിലുള്ള ഔദ്യോഗിക അറിയിപ്പുകൾക്കായി ഞങ്ങളുടെ Telegram ചാനലിൽ ചേരൂ: ${AATHI_PROFILES.telegramUrl} (${AATHI_PROFILES.instagramHandle} ബയോയിലും ലിങ്ക് ഉണ്ട്)`,
+    fb: `📢 വേഗത്തിലുള്ള ഔദ്യോഗിക അവസര അറിയിപ്പുകൾക്കായി ഞങ്ങളുടെ Telegram ചാനലിൽ ചേരൂ: ${AATHI_PROFILES.telegramUrl}`,
+  },
+  te: {
+    ig: `📢 తక్షణ ధృవీకరించబడిన అప్‌డేట్‌ల కోసం మా Telegram ఛానెల్‌లో చేరండి: ${AATHI_PROFILES.telegramUrl} (${AATHI_PROFILES.instagramHandle} బయోలో కూడా లింక్ ఉంది)`,
+    fb: `📢 తక్షణ ధృవీకరించబడిన అవకాశాల అప్‌డేట్‌ల కోసం మా Telegram ఛానెల్‌లో చేరండి: ${AATHI_PROFILES.telegramUrl}`,
+  },
+  kn: {
+    ig: `📢 ತ್ವರಿತ ಅಧಿಕೃತ ಮಾಹಿತಿಗಾಗಿ ನಮ್ಮ Telegram ಚಾನೆಲ್‌ಗೆ ಸೇರಿ: ${AATHI_PROFILES.telegramUrl} (${AATHI_PROFILES.instagramHandle} ಬಯೋದಲ್ಲಿಯೂ ಲಿಂಕ್ ಲಭ್ಯವಿದೆ)`,
+    fb: `📢 ತ್ವರಿತ ಅಧಿಕೃತ ಅವಕಾಶಗಳ ಮಾಹಿತಿಗಾಗಿ ನಮ್ಮ Telegram ಚಾನೆಲ್‌ಗೆ ಸೇರಿ: ${AATHI_PROFILES.telegramUrl}`,
+  },
+  hi: {
+    ig: `📢 तुरंत सत्यापित अपडेट पाने के लिए हमारे Telegram चैनल से जुड़ें: ${AATHI_PROFILES.telegramUrl} (${AATHI_PROFILES.instagramHandle} बायो में भी लिंक है)`,
+    fb: `📢 तुरंत सत्यापित अवसरों के अपडेट के लिए हमारे Telegram चैनल से जुड़ें: ${AATHI_PROFILES.telegramUrl}`,
+  },
+};
+
+function appendTelegramInvite(
+  text: string,
+  lang: LanguageCode,
+  channel: 'ig' | 'fb' | 'general',
+): string {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.includes('t.me/aathisidea')) return text;
+  const localized =
+    TELEGRAM_INVITE_LINES[
+      lang in TELEGRAM_INVITE_LINES ? (lang as keyof typeof TELEGRAM_INVITE_LINES) : 'en'
+    ];
+  const inviteLine = channel === 'ig' ? localized.ig : localized.fb;
+
+  const lines = trimmed.split('\n');
+  const lastLine = lines[lines.length - 1]?.trim() ?? '';
+  if (lastLine.startsWith('#') && lines.length > 1) {
+    const body = lines.slice(0, -1).join('\n').trimEnd();
+    return `${body}\n\n${inviteLine}\n\n${lastLine}`;
+  }
+  return `${trimmed}\n\n${inviteLine}`;
+}
 
 export function cleanMarkdownInline(value: string): string {
   return value
@@ -209,89 +261,109 @@ export function generateDeterministicContent(
 
   const shortHeadline = `${title} — ${org} (${locationLabel})`;
 
-  const detailedPost = [
-    intro,
-    '',
-    `${title}`,
-    opp.description.trim() || notSpecified,
-    '',
-    datesEligibilitySummary,
-    '',
-    cta,
-    sourceLink && sourceLink !== applyLink
-      ? `${uiOrTa === 'ta' ? 'ஆதார இணைப்பு' : 'Source URL'}: ${sourceLink}`
-      : '',
-  ]
-    .filter((l) => l !== undefined)
-    .join('\n')
-    .trim();
+  const detailedPost = appendTelegramInvite(
+    [
+      intro,
+      '',
+      `${title}`,
+      opp.description.trim() || notSpecified,
+      '',
+      datesEligibilitySummary,
+      '',
+      cta,
+      sourceLink && sourceLink !== applyLink
+        ? `${uiOrTa === 'ta' ? 'ஆதார இணைப்பு' : 'Source URL'}: ${sourceLink}`
+        : '',
+    ]
+      .filter((l) => l !== undefined)
+      .join('\n')
+      .trim(),
+    targetLang,
+    'general',
+  );
 
-  const instagramCaption = [
-    `${shortHeadline}`,
-    '',
-    intro,
-    opp.description.trim().slice(0, 420),
-    '',
-    `📍 ${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
-    `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-    `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-    '',
-    cta,
-    '',
-    hashtags.join(' '),
-  ].join('\n');
+  const instagramCaption = appendTelegramInvite(
+    [
+      `${shortHeadline}`,
+      '',
+      intro,
+      opp.description.trim().slice(0, 420),
+      '',
+      `📍 ${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
+      `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+      `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
+      `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
+      '',
+      cta,
+      '',
+      hashtags.join(' '),
+    ].join('\n'),
+    targetLang,
+    'ig',
+  );
 
-  const facebookDescription = [
-    `${shortHeadline}`,
-    '',
-    intro,
-    '',
-    opp.description.trim() || notSpecified,
-    '',
-    datesEligibilitySummary,
-    '',
-    cta,
-    '',
-    hashtags.slice(0, 5).join(' '),
-  ].join('\n');
+  const facebookDescription = appendTelegramInvite(
+    [
+      `${shortHeadline}`,
+      '',
+      intro,
+      '',
+      opp.description.trim() || notSpecified,
+      '',
+      datesEligibilitySummary,
+      '',
+      cta,
+      '',
+      hashtags.slice(0, 5).join(' '),
+    ].join('\n'),
+    targetLang,
+    'fb',
+  );
 
   const youtubeTitle = `${title} | ${org} | ${locationLabel}`.slice(0, 98);
-  const youtubeDescription = [
-    `${title} — ${org}`,
-    '',
-    opp.description.trim() || notSpecified,
-    '',
-    `--- ${uiOrTa === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
-    datesEligibilitySummary,
-    '',
-    cta,
-    sourceLink ? `${uiOrTa === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
-    '',
-    uiOrTa === 'ta'
-      ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது. விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அறிவிப்பை சரிபார்க்கவும்.'
-      : 'Disclaimer: Shared for public awareness. Always verify final dates and terms on the official notification before applying.',
-    '',
-    hashtags.slice(0, 6).join(' '),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const youtubeDescription = appendTelegramInvite(
+    [
+      `${title} — ${org}`,
+      '',
+      opp.description.trim() || notSpecified,
+      '',
+      `--- ${uiOrTa === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
+      datesEligibilitySummary,
+      '',
+      cta,
+      sourceLink ? `${uiOrTa === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
+      '',
+      uiOrTa === 'ta'
+        ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது. விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அறிவிப்பை சரிபார்க்கவும்.'
+        : 'Disclaimer: Shared for public awareness. Always verify final dates and terms on the official notification before applying.',
+      '',
+      hashtags.slice(0, 6).join(' '),
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    targetLang,
+    'general',
+  );
 
-  const whatsappMessage = [
-    `*${title}*`,
-    `🏛 ${org}`,
-    `📍 ${locationLabel}`,
-    `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
-    `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-    '',
-    (opp.description.trim() || notSpecified).slice(0, 260),
-    '',
-    `🔗 ${applyLink}`,
-    contactLine ? `📞 ${contactLine}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const whatsappMessage = appendTelegramInvite(
+    [
+      `*${title}*`,
+      `🏛 ${org}`,
+      `📍 ${locationLabel}`,
+      `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+      `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
+      `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
+      '',
+      (opp.description.trim() || notSpecified).slice(0, 260),
+      '',
+      `🔗 ${applyLink}`,
+      contactLine ? `📞 ${contactLine}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    targetLang,
+    'general',
+  );
 
   const telegramMessage = [
     `${title} (${org})`,
@@ -382,12 +454,32 @@ function mapAiPayloadToVersion(
     languageCode: targetLang,
     generationMode: 'ai',
     shortHeadline: String(ai.short_headline ?? base.shortHeadline),
-    detailedPost: String(ai.detailed_post ?? base.detailedPost),
-    instagramCaption: String(ai.instagram_caption ?? base.instagramCaption),
-    facebookDescription: String(ai.facebook_description ?? base.facebookDescription),
+    detailedPost: appendTelegramInvite(
+      String(ai.detailed_post ?? base.detailedPost),
+      targetLang,
+      'general',
+    ),
+    instagramCaption: appendTelegramInvite(
+      String(ai.instagram_caption ?? base.instagramCaption),
+      targetLang,
+      'ig',
+    ),
+    facebookDescription: appendTelegramInvite(
+      String(ai.facebook_description ?? base.facebookDescription),
+      targetLang,
+      'fb',
+    ),
     youtubeTitle: String(ai.youtube_title ?? base.youtubeTitle),
-    youtubeDescription: String(ai.youtube_description ?? base.youtubeDescription),
-    whatsappMessage: String(ai.whatsapp_message ?? base.whatsappMessage),
+    youtubeDescription: appendTelegramInvite(
+      String(ai.youtube_description ?? base.youtubeDescription),
+      targetLang,
+      'general',
+    ),
+    whatsappMessage: appendTelegramInvite(
+      String(ai.whatsapp_message ?? base.whatsappMessage),
+      targetLang,
+      'general',
+    ),
     telegramMessage: String(ai.telegram_message ?? base.telegramMessage),
     datesEligibilitySummary: String(ai.dates_eligibility_summary ?? base.datesEligibilitySummary),
     callToAction: String(ai.call_to_action ?? base.callToAction),

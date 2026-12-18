@@ -299,7 +299,7 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
           <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-teal-300">
-                Manual Publishing Package (OAuth Direct Auto-Publish arrives in Phase 3)
+                Manual Export & Quick-Share Package (Live API publishing available in Publishing Centre)
               </p>
               <p className="text-xs text-slate-300">
                 Download verified captions, export your poster, and post to your connected Aathi Connect profiles.
