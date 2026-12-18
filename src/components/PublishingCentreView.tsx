@@ -113,7 +113,9 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
           });
         }
       }
-      setStatusMessage('Checked live server-side OAuth status across Instagram, Facebook, and YouTube.');
+      setStatusMessage(
+        'Checked live server-side OAuth & Bot API status across Instagram, Facebook, YouTube, and Telegram.',
+      );
     } finally {
       setCheckingOAuth(false);
     }
@@ -220,7 +222,9 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
         ? ver?.instagramCaption ?? activeOpp.description
         : job.platform === 'facebook'
           ? ver?.facebookDescription ?? activeOpp.description
-          : `${ver?.youtubeTitle ?? activeOpp.title}\n\n${ver?.youtubeDescription ?? activeOpp.description}`;
+          : job.platform === 'telegram'
+            ? ver?.telegramMessage ?? ver?.whatsappMessage ?? activeOpp.description
+            : `${ver?.youtubeTitle ?? activeOpp.title}\n\n${ver?.youtubeDescription ?? activeOpp.description}`;
 
     const text = [
       `AATHI CONNECT STUDIO — MANUAL PUBLISHING PACKAGE`,
@@ -270,7 +274,10 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
         return;
       }
 
-      if (job.platform === 'youtube') {
+      if (
+        job.platform === 'youtube' ||
+        (job.platform === 'telegram' && mediaFile.type.startsWith('video/'))
+      ) {
         videoStoragePath = path;
       } else {
         const { data: signedData, error: signedErr } = await supabase.storage
@@ -290,7 +297,9 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
     const caption =
       job.platform === 'facebook'
         ? ver?.facebookDescription ?? activeOpp?.description
-        : ver?.instagramCaption ?? activeOpp?.description;
+        : job.platform === 'telegram'
+          ? ver?.telegramMessage ?? ver?.whatsappMessage ?? activeOpp?.description
+          : ver?.instagramCaption ?? activeOpp?.description;
 
     const { data, error } = await supabase.functions.invoke('social-publish', {
       body: {
@@ -367,7 +376,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {socialAccounts.map((acc) => (
             <div key={acc.id} className="rounded-xl border border-slate-200 p-4 space-y-2.5 bg-slate-50">
               <div className="flex items-start justify-between gap-2">
@@ -461,6 +470,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
               <option value="instagram">Instagram</option>
               <option value="facebook">Facebook Page</option>
               <option value="youtube">YouTube (Video)</option>
+              <option value="telegram">Telegram Channel</option>
             </select>
 
             <select
@@ -525,7 +535,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
           {/* Matrix Table */}
           {oppJobs.length === 0 ? (
             <p className="text-xs text-slate-500 text-center py-4">
-              No matrix entries yet. Add Instagram, Facebook, or YouTube versions above.
+              No matrix entries yet. Add Instagram, Facebook, YouTube, or Telegram versions above.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -605,7 +615,9 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                                   ? ver?.instagramCaption ?? activeOpp.description
                                   : job.platform === 'facebook'
                                     ? ver?.facebookDescription ?? activeOpp.description
-                                    : ver?.youtubeDescription ?? activeOpp.description;
+                                    : job.platform === 'telegram'
+                                      ? ver?.telegramMessage ?? activeOpp.description
+                                      : ver?.youtubeDescription ?? activeOpp.description;
                               await navigator.clipboard.writeText(text);
                               setStatusMessage(`Copied ${job.platform} caption.`);
                             }}
@@ -675,11 +687,19 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                   ? 'Attach Video File (MP4 / WebM from Video Studio) *'
                   : confirmJob.platform === 'instagram'
                     ? 'Attach Poster Image (JPG/JPEG recommended by Instagram Graph API) *'
-                    : 'Optional Poster Image (PNG / JPG)'}
+                    : confirmJob.platform === 'telegram'
+                      ? 'Optional Poster Image (PNG / JPG) or Video (MP4 / WebM) — leave blank for text-only'
+                      : 'Optional Poster Image (PNG / JPG)'}
               </label>
               <input
                 type="file"
-                accept={confirmJob.platform === 'youtube' ? 'video/*' : 'image/*'}
+                accept={
+                  confirmJob.platform === 'youtube'
+                    ? 'video/*'
+                    : confirmJob.platform === 'telegram'
+                      ? 'image/*,video/*'
+                      : 'image/*'
+                }
                 onChange={(e) => setAttachedMediaFile(e.target.files?.[0] ?? null)}
                 className="w-full text-xs border border-slate-300 rounded-xl p-2"
               />

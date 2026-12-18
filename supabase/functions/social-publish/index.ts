@@ -3,6 +3,7 @@
 // Required secrets for live publishing:
 //   Meta (Instagram Professional + Facebook Page): META_PAGE_ACCESS_TOKEN, META_PAGE_ID, IG_USER_ID
 //   YouTube Data API v3: YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN
+//   Telegram Channel Bot API: TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL_ID (@channel or -100...)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -13,7 +14,7 @@ const corsHeaders = {
 
 interface PublishPayload {
   action: 'oauth_status' | 'publish';
-  platform?: 'instagram' | 'facebook' | 'youtube';
+  platform?: 'instagram' | 'facebook' | 'youtube' | 'telegram';
   caption?: string;
   imageUrl?: string;
   videoStoragePath?: string;
@@ -107,12 +108,18 @@ Deno.serve(async (req) => {
     const ytClientId = (Deno.env.get('YOUTUBE_CLIENT_ID') ?? '').trim();
     const ytClientSecret = (Deno.env.get('YOUTUBE_CLIENT_SECRET') ?? '').trim();
     const ytRefreshToken = (Deno.env.get('YOUTUBE_REFRESH_TOKEN') ?? '').trim();
+    const telegramBotToken = (Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '').trim();
+    const telegramChannelId = (Deno.env.get('TELEGRAM_CHANNEL_ID') ?? '').trim();
 
     if (body.action === 'oauth_status') {
       const hasRealMetaToken =
         Boolean(metaPageToken) && !metaPageToken.startsWith('YOUR_') && metaPageToken.length > 25;
       const hasRealPageId = /^\d+$/.test(metaPageId);
       const hasRealIgId = /^\d+$/.test(igUserId);
+      const hasRealTelegram =
+        Boolean(telegramBotToken) &&
+        !telegramBotToken.startsWith('YOUR_') &&
+        Boolean(telegramChannelId);
       return new Response(
         JSON.stringify({
           instagram: {
@@ -135,6 +142,12 @@ Deno.serve(async (req) => {
               ytClientId && ytClientSecret && ytRefreshToken
                 ? 'Server-side YouTube Data API v3 OAuth configured'
                 : 'Missing YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET / YOUTUBE_REFRESH_TOKEN (requires Google OAuth verification).',
+          },
+          telegram: {
+            configured: hasRealTelegram,
+            note: hasRealTelegram
+              ? `Server-side Telegram Bot API configured (${telegramChannelId})`
+              : 'Set TELEGRAM_BOT_TOKEN (@BotFather) and TELEGRAM_CHANNEL_ID (@aathisidea or -100...) in Supabase Secrets.',
           },
         }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
@@ -357,6 +370,91 @@ Deno.serve(async (req) => {
 
         return new Response(
           JSON.stringify({ published: true, externalPostId: ytJson.id }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (body.platform === 'telegram') {
+        if (!telegramBotToken || telegramBotToken.startsWith('YOUR_') || !telegramChannelId) {
+          return new Response(
+            JSON.stringify({
+              error: 'TELEGRAM_NOT_CONFIGURED',
+              message:
+                'Telegram Bot secrets are not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHANNEL_ID (@aathisidea or -100...) in Supabase Secrets.',
+            }),
+            { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
+        const rawCaption = (body.caption || 'Aathi Connect Studio Announcement').trim();
+        const mediaCaption =
+          rawCaption.length > 1024 ? `${rawCaption.slice(0, 1021)}...` : rawCaption;
+        const textBody =
+          rawCaption.length > 4096 ? `${rawCaption.slice(0, 4093)}...` : rawCaption;
+
+        let tgRes: Response;
+        if (body.videoStoragePath) {
+          const { data: videoBlob, error: dlErr } = await supabase.storage
+            .from('generated-posters')
+            .download(body.videoStoragePath);
+          if (dlErr || !videoBlob) {
+            return new Response(
+              JSON.stringify({
+                error: 'VIDEO_STORAGE_READ_FAILED',
+                message: dlErr?.message ?? 'Could not read staged video from Supabase Storage',
+              }),
+              { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+            );
+          }
+          const formData = new FormData();
+          formData.append('chat_id', telegramChannelId);
+          formData.append('caption', mediaCaption);
+          const filename = body.videoStoragePath.split('/').pop() || 'aathi-connect-video.webm';
+          formData.append('video', videoBlob, filename);
+          tgRes = await fetch(`https://api.telegram.org/bot${telegramBotToken}/sendVideo`, {
+            method: 'POST',
+            body: formData,
+          });
+        } else if (body.imageUrl) {
+          tgRes = await fetch(`https://api.telegram.org/bot${telegramBotToken}/sendPhoto`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: telegramChannelId,
+              photo: body.imageUrl,
+              caption: mediaCaption,
+            }),
+          });
+        } else {
+          tgRes = await fetch(`https://api.telegram.org/bot${telegramBotToken}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: telegramChannelId,
+              text: textBody,
+            }),
+          });
+        }
+
+        const tgJson = await tgRes.json();
+        if (!tgRes.ok || !tgJson?.ok || !tgJson?.result?.message_id) {
+          return new Response(
+            JSON.stringify({
+              error: 'TELEGRAM_API_ERROR',
+              message:
+                tgJson?.description ??
+                'Telegram Bot API failed. Confirm the bot is an Administrator in your Telegram channel.',
+              detail: tgJson,
+            }),
+            { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          );
+        }
+
+        return new Response(
+          JSON.stringify({
+            published: true,
+            externalPostId: `${telegramChannelId}/${tgJson.result.message_id}`,
+          }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }

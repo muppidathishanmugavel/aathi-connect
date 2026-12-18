@@ -350,7 +350,7 @@ CREATE TABLE IF NOT EXISTS public.video_projects (
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.social_accounts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'facebook', 'youtube')),
+  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'facebook', 'youtube', 'telegram')),
   account_label TEXT NOT NULL,
   external_account_id TEXT NOT NULL,
   connection_status TEXT NOT NULL DEFAULT 'disconnected' CHECK (connection_status IN ('connected', 'expired', 'disconnected', 'pending_review')),
@@ -368,7 +368,7 @@ CREATE TABLE IF NOT EXISTS public.publishing_jobs (
   content_version_id UUID REFERENCES public.content_versions(id) ON DELETE SET NULL,
   poster_id UUID REFERENCES public.generated_posters(id) ON DELETE SET NULL,
   social_account_id UUID REFERENCES public.social_accounts(id) ON DELETE SET NULL,
-  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'facebook', 'youtube', 'whatsapp_package', 'telegram_package')),
+  platform TEXT NOT NULL CHECK (platform IN ('instagram', 'facebook', 'youtube', 'telegram', 'whatsapp_package', 'telegram_package')),
   location_label TEXT NOT NULL DEFAULT 'India',
   language_code TEXT NOT NULL DEFAULT 'en' REFERENCES public.languages(code),
   format_type TEXT NOT NULL DEFAULT 'poster' CHECK (format_type IN ('poster', 'video', 'text_package')),

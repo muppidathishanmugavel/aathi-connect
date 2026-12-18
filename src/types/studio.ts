@@ -234,7 +234,7 @@ export interface ApprovalRecord {
 }
 
 // Phase 3: Social Publishing & Matrix
-export type SocialPlatform = 'instagram' | 'facebook' | 'youtube';
+export type SocialPlatform = 'instagram' | 'facebook' | 'youtube' | 'telegram';
 
 export interface SocialAccount {
   id: string;

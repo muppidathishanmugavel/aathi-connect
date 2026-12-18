@@ -53,6 +53,18 @@ export const DEFAULT_SOCIAL_ACCOUNTS: SocialAccount[] = [
       'Requires Google OAuth verification (unverified apps upload private-only). No general Community image-post API exists.',
     updatedAt: new Date().toISOString(),
   },
+  {
+    id: '00000000-0000-4000-8000-000000000104',
+    platform: 'telegram',
+    accountLabel: `Telegram Channel (${AATHI_PROFILES.telegramHandle})`,
+    externalAccountId: '@aathisidea',
+    profileUrl: AATHI_PROFILES.telegramUrl,
+    connectionStatus: 'disconnected',
+    scopes: ['Telegram Bot API: sendMessage', 'sendPhoto', 'sendVideo'],
+    requirementNote:
+      'Free official Telegram Bot API. Add your bot from @BotFather as Administrator in @aathisidea and set TELEGRAM_BOT_TOKEN + TELEGRAM_CHANNEL_ID in Supabase Secrets.',
+    updatedAt: new Date().toISOString(),
+  },
 ];
 
 export const DEFAULT_POLICY_REFERENCES: PlatformPolicyRef[] = [
@@ -245,13 +257,16 @@ export const storageService = {
       offlineDb.getUsageStats(),
     ]);
 
-    const seededAccounts =
-      localAccounts.length > 0 ? localAccounts : DEFAULT_SOCIAL_ACCOUNTS;
+    const existingPlatforms = new Set(localAccounts.map((a) => a.platform));
+    const missingDefaults = DEFAULT_SOCIAL_ACCOUNTS.filter(
+      (def) => !existingPlatforms.has(def.platform),
+    );
+    const seededAccounts = [...localAccounts, ...missingDefaults];
     const seededPolicies =
       localPolicies.length > 0 ? localPolicies : DEFAULT_POLICY_REFERENCES;
 
-    if (localAccounts.length === 0) {
-      for (const acc of seededAccounts) await offlineDb.saveSocialAccount(acc);
+    for (const acc of missingDefaults) {
+      await offlineDb.saveSocialAccount(acc);
     }
     if (localPolicies.length === 0) {
       for (const pol of seededPolicies) await offlineDb.savePlatformPolicy(pol);
