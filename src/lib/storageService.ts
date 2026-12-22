@@ -345,6 +345,8 @@ export const storageService = {
             contentVersionId: p.content_version_id ?? undefined,
             languageCode: p.language_code,
             formatKey: p.format_key,
+            storagePath:
+              p.storage_path ?? (p.poster_state as PosterProject | undefined)?.storagePath,
             createdAt: p.created_at,
             updatedAt: p.updated_at,
           }));
@@ -405,7 +407,13 @@ export const storageService = {
             disclosesAiMedia: Boolean(vp.discloses_ai_media),
             slideDurationSec: 4,
             backgroundColor: '#0F766E',
-            status: vp.status === 'rendered_local' ? 'rendered_local' : 'draft',
+            exportStoragePath: vp.export_storage_path ?? undefined,
+            status:
+              vp.status === 'uploaded_cloud'
+                ? 'uploaded_cloud'
+                : vp.status === 'rendered_local'
+                  ? 'rendered_local'
+                  : 'draft',
             createdAt: vp.created_at,
             updatedAt: vp.updated_at,
           }));
@@ -556,6 +564,7 @@ export const storageService = {
         width_px: dimensions.w,
         height_px: dimensions.h,
         poster_state: poster,
+        storage_path: poster.storagePath ?? null,
         created_by: userId ?? null,
         updated_at: poster.updatedAt,
       });
@@ -647,9 +656,23 @@ export const storageService = {
         language_code: project.languageCode,
         script_text: project.scriptText,
         discloses_ai_media: project.disclosesAiMedia,
+        export_storage_path: project.exportStoragePath ?? null,
         status: project.status,
         updated_at: project.updatedAt,
       });
+    }
+  },
+
+  async uploadMediaBlob(path: string, blob: Blob, contentType: string): Promise<string | null> {
+    if (!supabase || !navigator.onLine) return null;
+    try {
+      const { error } = await supabase.storage
+        .from('generated-posters')
+        .upload(path, blob, { upsert: true, contentType });
+      if (error) return null;
+      return path;
+    } catch {
+      return null;
     }
   },
 

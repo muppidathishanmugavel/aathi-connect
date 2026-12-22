@@ -19,7 +19,9 @@ import {
   POSTER_STYLES,
   createDefaultPosterProject,
   exportPosterNodeToImage,
+  renderPosterNodeToBlob,
 } from '../lib/posterEngine';
+import { storageService } from '../lib/storageService';
 import type {
   ContentVersion,
   LanguageCode,
@@ -305,12 +307,49 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
     reader.readAsDataURL(file);
   }
 
+  async function stagePosterJpegToCloud(targetPoster: PosterProject): Promise<PosterProject> {
+    if (!canvasRef.current) return targetPoster;
+    try {
+      const rendered = await renderPosterNodeToBlob(
+        canvasRef.current,
+        targetPoster.formatKey,
+        'jpeg',
+      );
+      const path = `posters/${targetPoster.opportunityId}/${targetPoster.id}.jpg`;
+      const uploaded = await storageService.uploadMediaBlob(path, rendered.blob, 'image/jpeg');
+      if (uploaded) {
+        const updated: PosterProject = {
+          ...targetPoster,
+          storagePath: uploaded,
+          updatedAt: new Date().toISOString(),
+        };
+        setPoster(updated);
+        return updated;
+      }
+    } catch {
+      // Fall back to saving layout locally if offline
+    }
+    return targetPoster;
+  }
+
   async function saveCurrentPoster() {
     if (!poster) return;
-    const fmt = POSTER_FORMATS[poster.formatKey];
-    await onSavePoster(poster, { w: fmt.width, h: fmt.height });
-    setNotice('Poster layout saved to library (and synced if online).');
-    setTimeout(() => setNotice(null), 2500);
+    setExporting(true);
+    setSelectedElementId('');
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const updated = await stagePosterJpegToCloud(poster);
+      const fmt = POSTER_FORMATS[updated.formatKey];
+      await onSavePoster(updated, { w: fmt.width, h: fmt.height });
+      setNotice(
+        updated.storagePath
+          ? 'Poster saved & uploaded to Aathi Connect cloud — Publishing Centre will attach it automatically!'
+          : 'Poster layout saved to library (offline). Connect online to auto-stage for publishing.',
+      );
+      setTimeout(() => setNotice(null), 4000);
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function downloadImage(type: 'png' | 'jpeg') {
@@ -323,14 +362,29 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .slice(0, 32);
-      await exportPosterNodeToImage(
+      const exported = await exportPosterNodeToImage(
         canvasRef.current,
         poster.formatKey,
         type,
         `${slug || 'aathi-poster'}-${poster.languageCode}`,
       );
+      let updatedPoster = poster;
+      if (type === 'jpeg') {
+        const path = `posters/${poster.opportunityId}/${poster.id}.jpg`;
+        const uploaded = await storageService.uploadMediaBlob(path, exported.blob, 'image/jpeg');
+        if (uploaded) {
+          updatedPoster = { ...poster, storagePath: uploaded, updatedAt: new Date().toISOString() };
+          setPoster(updatedPoster);
+        }
+      } else {
+        updatedPoster = await stagePosterJpegToCloud(poster);
+      }
+      const fmt = POSTER_FORMATS[updatedPoster.formatKey];
+      await onSavePoster(updatedPoster, { w: fmt.width, h: fmt.height });
       await onRecordExport();
-      setNotice(`Exported ${POSTER_FORMATS[poster.formatKey].width}×${POSTER_FORMATS[poster.formatKey].height} ${type.toUpperCase()}.`);
+      setNotice(
+        `Exported ${fmt.width}×${fmt.height} ${type.toUpperCase()}${updatedPoster.storagePath ? ' & synced to cloud (auto-attached in Publishing Centre)!' : '.'}`,
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Export failed');
     } finally {
@@ -559,11 +613,12 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
+              disabled={exporting}
               onClick={saveCurrentPoster}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              Save Poster
+              {exporting ? 'Saving & Uploading…' : 'Save Poster to Studio'}
             </button>
             <button
               type="button"

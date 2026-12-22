@@ -24,6 +24,7 @@ import type {
   SocialAccount,
   SocialPlatform,
   UILanguage,
+  VideoProject,
 } from '../types/studio';
 
 interface PublishingCentreViewProps {
@@ -31,6 +32,7 @@ interface PublishingCentreViewProps {
   opportunities: Opportunity[];
   contentVersions: ContentVersion[];
   posters: PosterProject[];
+  videoProjects?: VideoProject[];
   socialAccounts: SocialAccount[];
   publishingJobs: PublishingJob[];
   publishingLogs: PublishingLog[];
@@ -47,6 +49,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
   opportunities,
   contentVersions,
   posters,
+  videoProjects = [],
   socialAccounts,
   publishingJobs,
   publishingLogs,
@@ -100,6 +103,24 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       oppVersions.find((v) => v.id === job.contentVersionId) ??
       oppVersions.find((v) => v.languageCode === job.languageCode)
     );
+  }
+
+  function findSavedPosterForJob(job: PublishingJob): PosterProject | undefined {
+    const oppPosters = posters.filter(
+      (p) => p.opportunityId === job.opportunityId && Boolean(p.storagePath),
+    );
+    return (
+      oppPosters.find((p) => p.id === job.posterId) ??
+      oppPosters.find((p) => p.languageCode === job.languageCode) ??
+      oppPosters[0]
+    );
+  }
+
+  function findSavedVideoForJob(job: PublishingJob): VideoProject | undefined {
+    const oppVideos = videoProjects.filter(
+      (v) => v.opportunityId === job.opportunityId && Boolean(v.exportStoragePath),
+    );
+    return oppVideos.find((v) => v.languageCode === job.languageCode) ?? oppVideos[0];
   }
   const [newFormat, setNewFormat] = useState<'poster' | 'video' | 'text_package'>('poster');
   const [newVisibility, setNewVisibility] = useState<'public' | 'unlisted' | 'private'>('public');
@@ -309,6 +330,26 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
         if (signedErr || !signedData?.signedUrl) {
           setStatusMessage(
             `Could not generate signed media URL: ${signedErr?.message ?? 'Unknown storage error'}`,
+          );
+          return;
+        }
+        imageUrl = signedData.signedUrl;
+      }
+    } else {
+      const savedVideo = findSavedVideoForJob(job);
+      const savedPoster = findSavedPosterForJob(job);
+      if (
+        (job.platform === 'youtube' || (job.platform === 'telegram' && job.formatType === 'video')) &&
+        savedVideo?.exportStoragePath
+      ) {
+        videoStoragePath = savedVideo.exportStoragePath;
+      } else if (job.formatType !== 'text_package' && savedPoster?.storagePath) {
+        const { data: signedData, error: signedErr } = await supabase.storage
+          .from('generated-posters')
+          .createSignedUrl(savedPoster.storagePath, 600);
+        if (signedErr || !signedData?.signedUrl) {
+          setStatusMessage(
+            `Could not load saved poster from Studio cloud: ${signedErr?.message ?? 'Unknown storage error'}`,
           );
           return;
         }
@@ -700,7 +741,18 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       )}
 
       {/* Confirmation Modal */}
-      {confirmJob && (
+      {confirmJob && (() => {
+        const autoVideo = findSavedVideoForJob(confirmJob);
+        const autoPoster = findSavedPosterForJob(confirmJob);
+        const usesAutoVideo = Boolean(
+          (confirmJob.platform === 'youtube' ||
+            (confirmJob.platform === 'telegram' && confirmJob.formatType === 'video')) &&
+            autoVideo?.exportStoragePath,
+        );
+        const usesAutoPoster = Boolean(
+          !usesAutoVideo && confirmJob.formatType !== 'text_package' && autoPoster?.storagePath,
+        );
+        return (
         <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-2.5">
@@ -719,15 +771,36 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
                 </p>
               </div>
             </div>
+
+            {usesAutoVideo && autoVideo && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-semibold">
+                ✓ Auto-attached saved video from Video Studio ({autoVideo.languageCode.toUpperCase()}). Just click Confirm Publish — or pick another file below to replace it.
+              </div>
+            )}
+
+            {usesAutoPoster && autoPoster && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-semibold">
+                ✓ Auto-attached saved poster from Poster Studio ({autoPoster.formatKey}, {autoPoster.languageCode.toUpperCase()}). Just click Confirm Publish — or pick another file below to replace it.
+              </div>
+            )}
+
+            {!usesAutoPoster && !usesAutoVideo && confirmJob.platform === 'instagram' && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-3.5 py-2 text-[11px]">
+                Tip: Click <strong>Save Poster to Studio</strong> in <strong>5. Poster Studio</strong> to auto-attach posters automatically without picking a file from your device.
+              </div>
+            )}
+
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                {confirmJob.platform === 'youtube'
-                  ? 'Attach Video File (MP4 / WebM from Video Studio) *'
-                  : confirmJob.platform === 'instagram'
-                    ? 'Attach Poster Image (JPG/JPEG recommended by Instagram Graph API) *'
-                    : confirmJob.platform === 'telegram'
-                      ? 'Optional Poster Image (PNG / JPG) or Video (MP4 / WebM) — leave blank for text-only'
-                      : 'Optional Poster Image (PNG / JPG)'}
+                {usesAutoVideo || usesAutoPoster
+                  ? 'Optional: Replace with another file from your device'
+                  : confirmJob.platform === 'youtube'
+                    ? 'Attach Video File (MP4 / WebM from Video Studio) *'
+                    : confirmJob.platform === 'instagram'
+                      ? 'Attach Poster Image (JPG/JPEG recommended by Instagram Graph API) *'
+                      : confirmJob.platform === 'telegram'
+                        ? 'Optional Poster Image (PNG / JPG) or Video (MP4 / WebM) — leave blank for text-only'
+                        : 'Optional Poster Image (PNG / JPG)'}
               </label>
               <input
                 type="file"
@@ -745,7 +818,10 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmJob(null)}
+                onClick={() => {
+                  setConfirmJob(null);
+                  setAttachedMediaFile(null);
+                }}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold cursor-pointer"
               >
                 Cancel
@@ -760,7 +836,8 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Publishing Audit Logs */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">

@@ -217,6 +217,7 @@ export interface PosterProject {
   palette: PosterPalette;
   elements: PosterElement[];
   qrCodeDataUrl?: string;
+  storagePath?: string;
   updatedAt: string;
   createdAt: string;
 }
@@ -290,7 +291,8 @@ export interface VideoProject {
   disclosesAiMedia: boolean;
   slideDurationSec: number;
   backgroundColor: string;
-  status: 'draft' | 'rendered_local';
+  exportStoragePath?: string;
+  status: 'draft' | 'rendered_local' | 'uploaded_cloud';
   createdAt: string;
   updatedAt: string;
 }

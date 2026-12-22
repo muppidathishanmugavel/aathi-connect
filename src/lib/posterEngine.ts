@@ -490,12 +490,11 @@ export async function createDefaultPosterProject(
   };
 }
 
-export async function exportPosterNodeToImage(
+export async function renderPosterNodeToBlob(
   node: HTMLElement,
   formatKey: PosterFormatKey,
   imageType: 'png' | 'jpeg',
-  fileNameBase: string,
-): Promise<void> {
+): Promise<{ blob: Blob; dataUrl: string; ext: 'png' | 'jpg'; width: number; height: number }> {
   await document.fonts.ready;
   const dims = POSTER_FORMATS[formatKey];
   const rect = node.getBoundingClientRect();
@@ -517,8 +516,27 @@ export async function exportPosterNodeToImage(
           height: rect.height,
         });
 
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return {
+    blob,
+    dataUrl,
+    ext: imageType === 'png' ? 'png' : 'jpg',
+    width: dims.width,
+    height: dims.height,
+  };
+}
+
+export async function exportPosterNodeToImage(
+  node: HTMLElement,
+  formatKey: PosterFormatKey,
+  imageType: 'png' | 'jpeg',
+  fileNameBase: string,
+): Promise<{ blob: Blob; ext: 'png' | 'jpg' }> {
+  const rendered = await renderPosterNodeToBlob(node, formatKey, imageType);
   const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = `${fileNameBase}-${formatKey}.${imageType === 'png' ? 'png' : 'jpg'}`;
+  a.href = rendered.dataUrl;
+  a.download = `${fileNameBase}-${formatKey}.${rendered.ext}`;
   a.click();
+  return { blob: rendered.blob, ext: rendered.ext };
 }

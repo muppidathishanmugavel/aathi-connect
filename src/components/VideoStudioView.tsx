@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { getLanguageMeta } from '../data/indianLanguages';
 import { generatePodcastWithGemini } from '../lib/contentGenerator';
+import { storageService } from '../lib/storageService';
 import { LanguageSelectOptions } from './LanguageSelectOptions';
 import {
   createLocalPodcastFallbackTurns,
@@ -388,9 +389,18 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       a.click();
       URL.revokeObjectURL(url);
 
+      const projectId = crypto.randomUUID();
+      const cloudPath = `videos/${activeOpp.id}/${projectId}.${ext}`;
+      setNotice('Uploading rendered video to Aathi Connect cloud…');
+      const uploadedPath = await storageService.uploadMediaBlob(
+        cloudPath,
+        blob,
+        blob.type || `video/${ext}`,
+      );
+
       const now = new Date().toISOString();
       await onSaveVideoProject({
-        id: crypto.randomUUID(),
+        id: projectId,
         opportunityId: activeOpp.id,
         contentVersionId: activeVersion?.id,
         mode,
@@ -399,13 +409,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         disclosesAiMedia,
         slideDurationSec: durationSec,
         backgroundColor: bgColor,
-        status: 'rendered_local',
+        exportStoragePath: uploadedPath ?? undefined,
+        status: uploadedPath ? 'uploaded_cloud' : 'rendered_local',
         createdAt: now,
         updatedAt: now,
       });
       await onRecordVideoExport();
       setNotice(
-        `Exported ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB)${hasAudio ? ' WITH audio track!' : ' (silent).'}. Ready to upload to Instagram / YouTube / Facebook.`,
+        `Exported ${ext.toUpperCase()} video (${(blob.size / 1024).toFixed(0)} KB)${hasAudio ? ' WITH audio track' : ' (silent)'}${uploadedPath ? ' & auto-staged in cloud for Publishing Centre!' : '.'}`,
       );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Browser video rendering failed.');

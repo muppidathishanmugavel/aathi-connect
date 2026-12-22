@@ -662,6 +662,7 @@ export function App() {
               opportunities={opportunities}
               contentVersions={contentVersions}
               posters={posters}
+              videoProjects={videoProjects}
               socialAccounts={socialAccounts}
               publishingJobs={publishingJobs}
               publishingLogs={publishingLogs}
