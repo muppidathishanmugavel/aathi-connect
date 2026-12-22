@@ -736,7 +736,7 @@ export async function parseRawOpportunityWithAi(
 
 export interface PodcastGenerationResult {
   title: string;
-  turns: Array<{ speaker: 'Arjun' | 'Divya'; text: string }>;
+  turns: Array<{ speaker: 'Arjun' | 'Divya' | 'Host'; text: string }>;
   transcript: string;
   audioBase64: string | null;
   sampleRate: number;
@@ -749,6 +749,7 @@ export async function generatePodcastWithGemini(params: {
   opportunity: Opportunity;
   sourceContent?: ContentVersion;
   targetLang: LanguageCode;
+  podcastFormat?: 'two_host' | 'solo';
   voiceA?: string;
   voiceB?: string;
   customTranscript?: string;
@@ -757,9 +758,11 @@ export async function generatePodcastWithGemini(params: {
     throw new Error('Offline or Supabase not connected — AI Podcast generation requires internet.');
   }
 
+  const isSolo = params.podcastFormat === 'solo';
   const { data, error } = await supabase.functions.invoke('generate-content', {
     body: {
       mode: 'podcast',
+      podcastFormat: params.podcastFormat ?? 'two_host',
       opportunity: params.opportunity,
       sourceContent: params.sourceContent
         ? {
@@ -772,7 +775,7 @@ export async function generatePodcastWithGemini(params: {
       targetLanguage: params.targetLang,
       locationLabel:
         params.sourceContent?.locationLabel || params.opportunity.locationDetails || 'India',
-      voiceA: params.voiceA || 'Puck',
+      voiceA: params.voiceA || (isSolo ? 'Kore' : 'Puck'),
       voiceB: params.voiceB || 'Kore',
       customTranscript: params.customTranscript?.trim() || undefined,
     },
@@ -794,13 +797,15 @@ export async function generatePodcastWithGemini(params: {
 
   const turns = Array.isArray(payload.turns)
     ? payload.turns.map((t, idx) => ({
-        speaker: (String(t.speaker ?? '').toLowerCase().includes('divya')
-          ? 'Divya'
-          : String(t.speaker ?? '').toLowerCase().includes('arjun')
-            ? 'Arjun'
-            : idx % 2 === 0
+        speaker: (isSolo || String(t.speaker ?? '').toLowerCase() === 'host'
+          ? 'Host'
+          : String(t.speaker ?? '').toLowerCase().includes('divya')
+            ? 'Divya'
+            : String(t.speaker ?? '').toLowerCase().includes('arjun')
               ? 'Arjun'
-              : 'Divya') as 'Arjun' | 'Divya',
+              : idx % 2 === 0
+                ? 'Arjun'
+                : 'Divya') as 'Arjun' | 'Divya' | 'Host',
         text: String(t.text ?? '').trim(),
       }))
     : [];
@@ -808,7 +813,11 @@ export async function generatePodcastWithGemini(params: {
   return {
     title: payload.title || params.opportunity.title,
     turns,
-    transcript: payload.transcript || turns.map((t) => `${t.speaker}: ${t.text}`).join('\n'),
+    transcript:
+      payload.transcript ||
+      (isSolo
+        ? turns.map((t) => t.text).join('\n')
+        : turns.map((t) => `${t.speaker}: ${t.text}`).join('\n')),
     audioBase64: payload.audioBase64 ?? null,
     sampleRate: payload.sampleRate || 24000,
     audioWarning: payload.audioWarning ?? null,

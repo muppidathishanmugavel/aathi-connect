@@ -95,9 +95,10 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [progressPct, setProgressPct] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // 2-Host Gemini AI Podcast state
-  const [podcastVoiceA, setPodcastVoiceA] = useState('Puck');
-  const [podcastVoiceB, setPodcastVoiceB] = useState('Kore');
+  // Solo / 2-Host Gemini AI Podcast state
+  const [podcastFormat, setPodcastFormat] = useState<'two_host' | 'solo'>('solo');
+  const [podcastVoiceA, setPodcastVoiceA] = useState('Kore');
+  const [podcastVoiceB, setPodcastVoiceB] = useState('Puck');
   const [podcastTurns, setPodcastTurns] = useState<PodcastDialogueTurn[]>([]);
   const [generatingPodcast, setGeneratingPodcast] = useState(false);
 
@@ -187,17 +188,19 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   async function handleGenerateAiPodcast(useEditedScript = false) {
     if (!activeOpp) return;
+    const isSolo = podcastFormat === 'solo';
     setGeneratingPodcast(true);
     setNotice(
       useEditedScript
-        ? 'Synthesizing 2-host Gemini voices from your edited script…'
-        : `Generating 2-host ${getLanguageMeta(lang).nameEn} podcast script & voices via Gemini AI…`,
+        ? `Synthesizing ${isSolo ? 'solo presenter' : '2-host'} Gemini voice from your edited script…`
+        : `Generating ${isSolo ? 'single-person' : '2-host'} ${getLanguageMeta(lang).nameEn} podcast script & audio via Gemini AI…`,
     );
     try {
       const res = await generatePodcastWithGemini({
         opportunity: activeOpp,
         sourceContent: activeVersion,
         targetLang: lang,
+        podcastFormat,
         voiceA: podcastVoiceA,
         voiceB: podcastVoiceB,
         customTranscript: useEditedScript ? customScript : undefined,
@@ -212,13 +215,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
         setVoiceoverBlob(wavBlob);
         setVoiceoverUrl(URL.createObjectURL(wavBlob));
-        setVoiceoverName(`Gemini AI Podcast (${podcastVoiceA} & ${podcastVoiceB})`);
+        setVoiceoverName(
+          isSolo
+            ? `Gemini Solo Podcast (${podcastVoiceA})`
+            : `Gemini 2-Host Podcast (${podcastVoiceA} & ${podcastVoiceB})`,
+        );
         setNotice(
-          `2-host AI Podcast ready (${res.turns.length} dialogue turns, audio generated via ${res.provider})! Preview the audio below, then click "Merge & Download Video".`,
+          `${isSolo ? 'Single-person' : '2-host'} AI Podcast ready (${res.turns.length} segments, generated via ${res.provider})! Preview the audio below, then click "Merge & Download Video".`,
         );
       } else {
         setNotice(
-          `Podcast dialogue generated (${res.turns.length} turns), but audio TTS returned a notice: ${res.audioWarning ?? 'unavailable'}. You can edit the script or record voice below.`,
+          `Podcast script generated (${res.turns.length} segments), but audio TTS returned a notice: ${res.audioWarning ?? 'unavailable'}. You can edit the script or record voice below.`,
         );
       }
     } catch (err) {
@@ -230,11 +237,16 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         deadline: activeOpp.applicationDeadline || activeOpp.importantDates,
         applyUrl: activeOpp.applicationUrl || activeOpp.sourceUrl,
         lang,
+        podcastFormat,
       });
       setPodcastTurns(fallbackTurns);
-      setCustomScript(fallbackTurns.map((t) => `${t.speaker}: ${t.text}`).join('\n'));
+      setCustomScript(
+        isSolo
+          ? fallbackTurns.map((t) => t.text).join('\n')
+          : fallbackTurns.map((t) => `${t.speaker}: ${t.text}`).join('\n'),
+      );
       setNotice(
-        `Gemini Podcast error (${err instanceof Error ? err.message : 'unavailable'}). Created an editable 2-host script draft so you can still record or adjust lines.`,
+        `Gemini Podcast error (${err instanceof Error ? err.message : 'unavailable'}). Created an editable ${isSolo ? 'single-host' : '2-host'} script draft so you can still record or adjust lines.`,
       );
     } finally {
       setGeneratingPodcast(false);
@@ -297,8 +309,9 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       .join(' • ');
 
     if (mode === 'ai_podcast') {
+      const isSolo = podcastFormat === 'solo';
       const turns = customScript.trim()
-        ? parsePodcastTranscriptTurns(customScript)
+        ? parsePodcastTranscriptTurns(customScript, isSolo)
         : podcastTurns.length > 0
           ? podcastTurns
           : createLocalPodcastFallbackTurns({
@@ -309,16 +322,17 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               deadline: deadlineVal,
               applyUrl: activeOpp!.applicationUrl || activeOpp!.sourceUrl,
               lang,
+              podcastFormat,
             });
       return turns.map((turn, idx) => ({
-        speakerLabel: `Podcast • ${turn.speaker}`,
+        speakerLabel: turn.speaker === 'Host' ? 'Solo Podcast' : `Podcast • ${turn.speaker}`,
         headline,
         body: turn.text,
         footer:
           idx === turns.length - 1
             ? [cta, 't.me/aathisidea'].filter(Boolean).join(' • ')
             : footerSummary || 'Aathi Connect Studio',
-        subtitle: `${turn.speaker}: ${turn.text}`,
+        subtitle: turn.speaker === 'Host' ? turn.text : `${turn.speaker}: ${turn.text}`,
         imageDataUrl: presenterPhotoUrl,
       }));
     }
@@ -461,7 +475,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               onChange={(e) => setMode(e.target.value as VideoMode)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
-              <option value="ai_podcast">E. AI Podcast Video (2-Host Gemini Voices)</option>
+              <option value="ai_podcast">E. AI Podcast Video (Solo / 2-Host Gemini)</option>
               <option value="poster_slideshow">C. Poster Slideshow (YouTube/Reels)</option>
               <option value="background_explainer">B. Background Explainer</option>
               <option value="talking_photo">A. Talking Photo (Authorised Photo)</option>
@@ -499,10 +513,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               <div>
                 <h3 className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-indigo-700" />
-                  2-Host AI Podcast Generator (Gemini Multi-Speaker TTS)
+                  AI Podcast Generator (Gemini Single-Person or 2-Host Voices)
                 </h3>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Automatically writes a factual 2-host dialogue (Arjun &amp; Divya) and synthesizes natural podcast voices via your Gemini API key — each turn becomes a captioned slide in the exported video.
+                  {podcastFormat === 'solo'
+                    ? 'Generates a natural single-presenter podcast episode with clear captions and AI voice via your Gemini key.'
+                    : 'Automatically writes a factual 2-host dialogue (Arjun & Divya) and synthesizes natural podcast voices via your Gemini API key.'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2 shrink-0">
@@ -513,7 +529,11 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  {generatingPodcast ? 'Generating Podcast…' : 'Generate Podcast & Voices (Gemini AI)'}
+                  {generatingPodcast
+                    ? 'Generating Podcast…'
+                    : podcastFormat === 'solo'
+                      ? 'Generate Solo Podcast (Gemini AI)'
+                      : 'Generate 2-Host Podcast (Gemini AI)'}
                 </button>
                 {customScript.trim() && (
                   <button
@@ -528,37 +548,70 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPodcastFormat('solo')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                  podcastFormat === 'solo'
+                    ? 'bg-indigo-700 text-white border-indigo-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                Solo Podcast (1 Person)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPodcastFormat('two_host')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                  podcastFormat === 'two_host'
+                    ? 'bg-indigo-700 text-white border-indigo-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                2-Host Podcast (Arjun &amp; Divya)
+              </button>
+            </div>
+
+            <div className={`grid grid-cols-1 ${podcastFormat === 'two_host' ? 'sm:grid-cols-2' : ''} gap-3 text-xs`}>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Host 1 (Arjun) Voice
+                  {podcastFormat === 'solo' ? 'Podcast Presenter Voice' : 'Host 1 (Arjun) Voice'}
                 </label>
                 <select
                   value={podcastVoiceA}
                   onChange={(e) => setPodcastVoiceA(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-semibold"
                 >
+                  <option value="Kore">Kore (Clear Friendly)</option>
                   <option value="Puck">Puck (Warm Conversational)</option>
+                  <option value="Aoede">Aoede (Warm Expressive)</option>
                   <option value="Charon">Charon (Clear Informative)</option>
                   <option value="Fenrir">Fenrir (Energetic)</option>
                   <option value="Orus">Orus (Steady Anchor)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Host 2 (Divya) Voice
-                </label>
-                <select
-                  value={podcastVoiceB}
-                  onChange={(e) => setPodcastVoiceB(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-semibold"
-                >
-                  <option value="Kore">Kore (Clear Friendly)</option>
-                  <option value="Aoede">Aoede (Warm Expressive)</option>
                   <option value="Leda">Leda (Youthful)</option>
                   <option value="Zephyr">Zephyr (Bright Presenter)</option>
                 </select>
               </div>
+              {podcastFormat === 'two_host' && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Host 2 (Divya) Voice
+                  </label>
+                  <select
+                    value={podcastVoiceB}
+                    onChange={(e) => setPodcastVoiceB(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-semibold"
+                  >
+                    <option value="Puck">Puck (Warm Conversational)</option>
+                    <option value="Kore">Kore (Clear Friendly)</option>
+                    <option value="Aoede">Aoede (Warm Expressive)</option>
+                    <option value="Leda">Leda (Youthful)</option>
+                    <option value="Zephyr">Zephyr (Bright Presenter)</option>
+                    <option value="Charon">Charon (Clear Informative)</option>
+                  </select>
+                </div>
+              )}
             </div>
           </div>
         )}

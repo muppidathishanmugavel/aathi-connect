@@ -41,6 +41,7 @@ interface GenerateRequest {
   sourceContent?: Record<string, unknown>;
   rawText?: string;
   customTranscript?: string;
+  podcastFormat?: 'two_host' | 'solo';
   voiceA?: string;
   voiceB?: string;
   sourceLanguage?: string;
@@ -50,19 +51,23 @@ interface GenerateRequest {
 }
 
 interface PodcastTurn {
-  speaker: 'Arjun' | 'Divya';
+  speaker: 'Arjun' | 'Divya' | 'Host';
   text: string;
 }
 
-function normalizePodcastTurns(raw: string): PodcastTurn[] {
+function normalizePodcastTurns(raw: string, isSolo = false): PodcastTurn[] {
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
   return lines.map((line, idx) => {
-    const m = line.match(/^(Arjun|Divya)\s*:\s*(.+)$/i);
+    if (isSolo) {
+      return { speaker: 'Host', text: line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, '').trim() };
+    }
+    const m = line.match(/^(Arjun|Divya|Host)\s*:\s*(.+)$/i);
     if (m) {
-      const sp = m[1].toLowerCase() === 'divya' ? 'Divya' : 'Arjun';
+      const lower = m[1].toLowerCase();
+      const sp = lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun';
       return { speaker: sp, text: m[2].trim() };
     }
     return { speaker: idx % 2 === 0 ? 'Arjun' : 'Divya', text: line };
@@ -164,7 +169,8 @@ Deno.serve(async (req) => {
     );
 
     if (mode === 'podcast') {
-      const voiceA = (body.voiceA || 'Puck').trim();
+      const isSolo = body.podcastFormat === 'solo';
+      const voiceA = (body.voiceA || (isSolo ? 'Kore' : 'Puck')).trim();
       const voiceB = (body.voiceB || 'Kore').trim();
       let podcastTitle = String((body.opportunity?.title as string) || 'Aathi Connect Podcast');
       let turns: PodcastTurn[] = [];
@@ -172,10 +178,24 @@ Deno.serve(async (req) => {
       let scriptProvider = 'manual-transcript';
 
       if (body.customTranscript?.trim()) {
-        turns = normalizePodcastTurns(body.customTranscript);
-        transcript = turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
+        turns = normalizePodcastTurns(body.customTranscript, isSolo);
+        transcript = isSolo
+          ? turns.map((t) => t.text).join('\n')
+          : turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
       } else {
-        const podcastPrompt = `Create a warm, natural 2-host public-awareness podcast script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
+        const podcastPrompt = isSolo
+          ? `Create a warm, engaging SINGLE-PERSON (solo narrator) podcast monologue script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
+STRICT RULES:
+1. Split into 5 to 7 concise, natural spoken segments (~100-135 words total, ~40-55 seconds spoken) with speaker "Host".
+2. NEVER invent missing dates, fees, eligibility, or phone numbers, and NEVER say "Not mentioned", "Not specified", "Check official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field like deadline or fee is empty/missing, simply skip mentioning it and focus naturally on the details that ARE present.
+3. Preserve official organisation names, deadlines, fees, and mention Aathi Connect Telegram channel t.me/aathisidea once naturally at the end.
+4. Return STRICT JSON with exact keys:
+   title (string), turns (array of {"speaker": "Host", "text": string}).
+
+Opportunity JSON:
+${JSON.stringify(body.opportunity ?? {}, null, 2)}
+${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceContent, null, 2)}` : ''}`
+          : `Create a warm, natural 2-host public-awareness podcast script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
 HOSTS: "Arjun" (curious co-host asking practical questions) and "Divya" (clear, friendly host sharing verified answers).
 STRICT RULES:
 1. Keep total dialogue concise (6 to 8 short alternating turns, around 110-145 words total — roughly 45 to 60 seconds spoken).
@@ -246,6 +266,9 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
           turns = parsedScript.turns
             .map((item, idx) => {
               const obj = item as { speaker?: string; text?: string };
+              if (isSolo) {
+                return { speaker: 'Host' as const, text: String(obj.text ?? '').trim() };
+              }
               const sp = String(obj.speaker ?? '').toLowerCase().includes('divya')
                 ? 'Divya'
                 : String(obj.speaker ?? '').toLowerCase().includes('arjun')
@@ -258,18 +281,49 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
             .filter((t) => t.text.length > 0);
         }
         if (turns.length === 0 && typeof parsedScript.transcript === 'string') {
-          turns = normalizePodcastTurns(parsedScript.transcript);
+          turns = normalizePodcastTurns(parsedScript.transcript, isSolo);
         }
-        transcript = turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
+        transcript = isSolo
+          ? turns.map((t) => t.text).join('\n')
+          : turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
       }
 
-      // Synthesize 2-speaker podcast audio via Gemini Multi-Speaker TTS
-      const ttsModels = ['gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-tts'];
+      // Synthesize solo or 2-speaker podcast audio via Gemini TTS
+      const ttsModels = [
+        'gemini-2.5-flash-preview-tts',
+        'gemini-2.5-flash-tts',
+        'gemini-3.8-flash-tts',
+      ];
       let audioBase64: string | null = null;
       let audioMimeType = 'audio/L16;codec=pcm;rate=24000';
       let sampleRate = 24000;
       let ttsUsedModel: string | null = null;
       let audioWarning: string | null = null;
+
+      const speechConfig = isSolo
+        ? {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: voiceA },
+            },
+          }
+        : {
+            multiSpeakerVoiceConfig: {
+              speakerVoiceConfigs: [
+                {
+                  speaker: 'Arjun',
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } },
+                },
+                {
+                  speaker: 'Divya',
+                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } },
+                },
+              ],
+            },
+          };
+
+      const ttsPromptText = isSolo
+        ? `Read aloud this warm, clear, engaging solo podcast episode in ${targetMeta.name}:\n\n${transcript}`
+        : `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`;
 
       for (const ttsModel of ttsModels) {
         const ttsRes = await fetch(
@@ -284,29 +338,12 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
               contents: [
                 {
                   role: 'user',
-                  parts: [
-                    {
-                      text: `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`,
-                    },
-                  ],
+                  parts: [{ text: ttsPromptText }],
                 },
               ],
               generationConfig: {
                 responseModalities: ['AUDIO'],
-                speechConfig: {
-                  multiSpeakerVoiceConfig: {
-                    speakerVoiceConfigs: [
-                      {
-                        speaker: 'Arjun',
-                        voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } },
-                      },
-                      {
-                        speaker: 'Divya',
-                        voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } },
-                      },
-                    ],
-                  },
-                },
+                speechConfig,
               },
             }),
           },

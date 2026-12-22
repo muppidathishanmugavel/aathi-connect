@@ -11,7 +11,7 @@ export interface VideoRenderSlide {
 }
 
 export interface PodcastDialogueTurn {
-  speaker: 'Arjun' | 'Divya';
+  speaker: 'Arjun' | 'Divya' | 'Host';
   text: string;
 }
 
@@ -55,16 +55,23 @@ export function pcm16Base64ToWavBlob(base64Pcm: string, sampleRate = 24000): Blo
   return new Blob([header, pcmBytes], { type: 'audio/wav' });
 }
 
-export function parsePodcastTranscriptTurns(raw: string): PodcastDialogueTurn[] {
+export function parsePodcastTranscriptTurns(raw: string, isSolo = false): PodcastDialogueTurn[] {
   return raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
     .map((line, idx) => {
-      const m = line.match(/^(Arjun|Divya)\s*:\s*(.+)$/i);
-      if (m) {
+      if (isSolo) {
         return {
-          speaker: m[1].toLowerCase() === 'divya' ? 'Divya' : 'Arjun',
+          speaker: 'Host',
+          text: line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, '').trim(),
+        };
+      }
+      const m = line.match(/^(Arjun|Divya|Host)\s*:\s*(.+)$/i);
+      if (m) {
+        const lower = m[1].toLowerCase();
+        return {
+          speaker: lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun',
           text: m[2].trim(),
         };
       }
@@ -80,7 +87,65 @@ export function createLocalPodcastFallbackTurns(params: {
   deadline: string;
   applyUrl: string;
   lang: LanguageCode;
+  podcastFormat?: 'two_host' | 'solo';
 }): PodcastDialogueTurn[] {
+  if (params.podcastFormat === 'solo') {
+    if (params.lang === 'ta') {
+      const segments: PodcastDialogueTurn[] = [
+        {
+          speaker: 'Host',
+          text: `வணக்கம் நண்பர்களே! இன்று ${params.title} பற்றிய முக்கிய அறிவிப்பைப் பார்க்கலாம்.`,
+        },
+        {
+          speaker: 'Host',
+          text: `${params.organisation ? `இதை ${params.organisation} வெளியிட்டுள்ளது. ` : ''}${params.details.slice(0, 160)}`,
+        },
+      ];
+      if (params.eligibility || params.deadline) {
+        segments.push({
+          speaker: 'Host',
+          text: [
+            params.eligibility ? `தகுதி: ${params.eligibility}.` : '',
+            params.deadline ? `கடைசி தேதி: ${params.deadline}.` : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        });
+      }
+      segments.push({
+        speaker: 'Host',
+        text: `${params.applyUrl ? `${params.applyUrl} வழியாக விண்ணப்பிக்கலாம். ` : ''}மேலும் உடனடி வாய்ப்புகளுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்.`,
+      });
+      return segments;
+    }
+    const segments: PodcastDialogueTurn[] = [
+      {
+        speaker: 'Host',
+        text: `Hello everyone! Today let's look at ${params.title}.`,
+      },
+      {
+        speaker: 'Host',
+        text: `${params.organisation ? `Announced by ${params.organisation}. ` : ''}${params.details.slice(0, 160)}`,
+      },
+    ];
+    if (params.eligibility || params.deadline) {
+      segments.push({
+        speaker: 'Host',
+        text: [
+          params.eligibility ? `Eligibility: ${params.eligibility}.` : '',
+          params.deadline ? `Deadline: ${params.deadline}.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      });
+    }
+    segments.push({
+      speaker: 'Host',
+      text: `${params.applyUrl ? `Apply at ${params.applyUrl}. ` : ''}Join our Telegram channel t.me/aathisidea for verified daily updates!`,
+    });
+    return segments;
+  }
+
   if (params.lang === 'ta') {
     const turns: PodcastDialogueTurn[] = [
       {
