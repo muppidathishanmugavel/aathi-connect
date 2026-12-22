@@ -335,7 +335,7 @@ CREATE TABLE IF NOT EXISTS public.video_projects (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   opportunity_id UUID NOT NULL REFERENCES public.opportunities(id) ON DELETE CASCADE,
   content_version_id UUID REFERENCES public.content_versions(id) ON DELETE SET NULL,
-  mode TEXT NOT NULL CHECK (mode IN ('talking_photo', 'background_explainer', 'poster_slideshow', 'text_only')),
+  mode TEXT NOT NULL CHECK (mode IN ('ai_podcast', 'talking_photo', 'background_explainer', 'poster_slideshow', 'text_only')),
   language_code TEXT NOT NULL DEFAULT 'en' REFERENCES public.languages(code),
   script_text TEXT NOT NULL DEFAULT '',
   discloses_ai_media BOOLEAN NOT NULL DEFAULT TRUE,

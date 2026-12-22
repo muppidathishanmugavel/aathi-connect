@@ -9,17 +9,23 @@ import {
   Mic,
   Music,
   Play,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
 } from 'lucide-react';
 import { getLanguageMeta } from '../data/indianLanguages';
+import { generatePodcastWithGemini } from '../lib/contentGenerator';
 import { LanguageSelectOptions } from './LanguageSelectOptions';
 import {
+  createLocalPodcastFallbackTurns,
   getSupportedVideoMimeType,
+  parsePodcastTranscriptTurns,
+  pcm16Base64ToWavBlob,
   previewWebSpeech,
   renderSlideshowVideoInBrowser,
   type AmbientPreset,
+  type PodcastDialogueTurn,
   type VideoRenderSlide,
 } from '../lib/videoStudio';
 import type {
@@ -87,6 +93,12 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   const [rendering, setRendering] = useState(false);
   const [progressPct, setProgressPct] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // 2-Host Gemini AI Podcast state
+  const [podcastVoiceA, setPodcastVoiceA] = useState('Puck');
+  const [podcastVoiceB, setPodcastVoiceB] = useState('Kore');
+  const [podcastTurns, setPodcastTurns] = useState<PodcastDialogueTurn[]>([]);
+  const [generatingPodcast, setGeneratingPodcast] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -159,11 +171,73 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
 
   function downloadVoiceoverOnly() {
     if (!voiceoverUrl || !voiceoverBlob) return;
-    const ext = voiceoverBlob.type.includes('mp4') ? 'm4a' : 'webm';
+    const ext = voiceoverBlob.type.includes('wav')
+      ? 'wav'
+      : voiceoverBlob.type.includes('mpeg') || voiceoverBlob.type.includes('mp3')
+        ? 'mp3'
+        : voiceoverBlob.type.includes('mp4')
+          ? 'm4a'
+          : 'webm';
     const a = document.createElement('a');
     a.href = voiceoverUrl;
     a.download = `aathi-voiceover-${lang}.${ext}`;
     a.click();
+  }
+
+  async function handleGenerateAiPodcast(useEditedScript = false) {
+    if (!activeOpp) return;
+    setGeneratingPodcast(true);
+    setNotice(
+      useEditedScript
+        ? 'Synthesizing 2-host Gemini voices from your edited script…'
+        : `Generating 2-host ${getLanguageMeta(lang).nameEn} podcast script & voices via Gemini AI…`,
+    );
+    try {
+      const res = await generatePodcastWithGemini({
+        opportunity: activeOpp,
+        sourceContent: activeVersion,
+        targetLang: lang,
+        voiceA: podcastVoiceA,
+        voiceB: podcastVoiceB,
+        customTranscript: useEditedScript ? customScript : undefined,
+      });
+
+      setPodcastTurns(res.turns);
+      setCustomScript(res.transcript);
+      setDisclosesAiMedia(true);
+
+      if (res.audioBase64) {
+        const wavBlob = pcm16Base64ToWavBlob(res.audioBase64, res.sampleRate);
+        if (voiceoverUrl) URL.revokeObjectURL(voiceoverUrl);
+        setVoiceoverBlob(wavBlob);
+        setVoiceoverUrl(URL.createObjectURL(wavBlob));
+        setVoiceoverName(`Gemini AI Podcast (${podcastVoiceA} & ${podcastVoiceB})`);
+        setNotice(
+          `2-host AI Podcast ready (${res.turns.length} dialogue turns, audio generated via ${res.provider})! Preview the audio below, then click "Merge & Download Video".`,
+        );
+      } else {
+        setNotice(
+          `Podcast dialogue generated (${res.turns.length} turns), but audio TTS returned a notice: ${res.audioWarning ?? 'unavailable'}. You can edit the script or record voice below.`,
+        );
+      }
+    } catch (err) {
+      const fallbackTurns = createLocalPodcastFallbackTurns({
+        title: activeOpp.title,
+        organisation: activeOpp.organisationName,
+        details: activeVersion?.shortPosterText || activeOpp.description,
+        eligibility: activeOpp.eligibility || activeOpp.qualification,
+        deadline: activeOpp.applicationDeadline || activeOpp.importantDates,
+        applyUrl: activeOpp.applicationUrl || activeOpp.sourceUrl,
+        lang,
+      });
+      setPodcastTurns(fallbackTurns);
+      setCustomScript(fallbackTurns.map((t) => `${t.speaker}: ${t.text}`).join('\n'));
+      setNotice(
+        `Gemini Podcast error (${err instanceof Error ? err.message : 'unavailable'}). Created an editable 2-host script draft so you can still record or adjust lines.`,
+      );
+    } finally {
+      setGeneratingPodcast(false);
+    }
   }
 
   async function toggleMicRecording() {
@@ -212,6 +286,33 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       activeOpp!.description.slice(0, 220);
     const eligibility = activeVersion?.datesEligibilitySummary || activeOpp!.eligibility;
     const cta = activeVersion?.callToAction || activeOpp!.applicationUrl || 'See official portal';
+
+    if (mode === 'ai_podcast') {
+      const turns = customScript.trim()
+        ? parsePodcastTranscriptTurns(customScript)
+        : podcastTurns.length > 0
+          ? podcastTurns
+          : createLocalPodcastFallbackTurns({
+              title: headline,
+              organisation: activeOpp!.organisationName,
+              details,
+              eligibility,
+              deadline: activeOpp!.applicationDeadline || activeOpp!.importantDates,
+              applyUrl: activeOpp!.applicationUrl || activeOpp!.sourceUrl,
+              lang,
+            });
+      return turns.map((turn, idx) => ({
+        speakerLabel: `Podcast • ${turn.speaker}`,
+        headline,
+        body: turn.text,
+        footer:
+          idx === turns.length - 1
+            ? `${cta} • t.me/aathisidea`
+            : `${activeOpp!.organisationName} • Deadline: ${activeOpp!.applicationDeadline || 'Check official notice'}`,
+        subtitle: `${turn.speaker}: ${turn.text}`,
+        imageDataUrl: presenterPhotoUrl,
+      }));
+    }
 
     if (mode === 'talking_photo') {
       return [
@@ -341,6 +442,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               onChange={(e) => setMode(e.target.value as VideoMode)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
             >
+              <option value="ai_podcast">E. AI Podcast Video (2-Host Gemini Voices)</option>
               <option value="poster_slideshow">C. Poster Slideshow (YouTube/Reels)</option>
               <option value="background_explainer">B. Background Explainer</option>
               <option value="talking_photo">A. Talking Photo (Authorised Photo)</option>
@@ -371,6 +473,76 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
             </select>
           </div>
         </div>
+
+        {mode === 'ai_podcast' && (
+          <div className="p-4 rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-teal-50 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-indigo-700" />
+                  2-Host AI Podcast Generator (Gemini Multi-Speaker TTS)
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Automatically writes a factual 2-host dialogue (Arjun &amp; Divya) and synthesizes natural podcast voices via your Gemini API key — each turn becomes a captioned slide in the exported video.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={generatingPodcast}
+                  onClick={() => handleGenerateAiPodcast(false)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {generatingPodcast ? 'Generating Podcast…' : 'Generate Podcast & Voices (Gemini AI)'}
+                </button>
+                {customScript.trim() && (
+                  <button
+                    type="button"
+                    disabled={generatingPodcast}
+                    onClick={() => handleGenerateAiPodcast(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    Re-Synthesize Audio from Script
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Host 1 (Arjun) Voice
+                </label>
+                <select
+                  value={podcastVoiceA}
+                  onChange={(e) => setPodcastVoiceA(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-semibold"
+                >
+                  <option value="Puck">Puck (Warm Conversational)</option>
+                  <option value="Charon">Charon (Clear Informative)</option>
+                  <option value="Fenrir">Fenrir (Energetic)</option>
+                  <option value="Orus">Orus (Steady Anchor)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Host 2 (Divya) Voice
+                </label>
+                <select
+                  value={podcastVoiceB}
+                  onChange={(e) => setPodcastVoiceB(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white font-semibold"
+                >
+                  <option value="Kore">Kore (Clear Friendly)</option>
+                  <option value="Aoede">Aoede (Warm Expressive)</option>
+                  <option value="Leda">Leda (Youthful)</option>
+                  <option value="Zephyr">Zephyr (Bright Presenter)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Slide Text Edit Overrides */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">

@@ -659,3 +659,86 @@ export async function parseRawOpportunityWithAi(
     };
   }
 }
+
+export interface PodcastGenerationResult {
+  title: string;
+  turns: Array<{ speaker: 'Arjun' | 'Divya'; text: string }>;
+  transcript: string;
+  audioBase64: string | null;
+  sampleRate: number;
+  audioWarning: string | null;
+  provider: string;
+  usedAiScript: boolean;
+}
+
+export async function generatePodcastWithGemini(params: {
+  opportunity: Opportunity;
+  sourceContent?: ContentVersion;
+  targetLang: LanguageCode;
+  voiceA?: string;
+  voiceB?: string;
+  customTranscript?: string;
+}): Promise<PodcastGenerationResult> {
+  if (!supabase || !navigator.onLine) {
+    throw new Error('Offline or Supabase not connected — AI Podcast generation requires internet.');
+  }
+
+  const { data, error } = await supabase.functions.invoke('generate-content', {
+    body: {
+      mode: 'podcast',
+      opportunity: params.opportunity,
+      sourceContent: params.sourceContent
+        ? {
+            short_headline: params.sourceContent.shortHeadline,
+            detailed_post: params.sourceContent.detailedPost,
+            dates_eligibility_summary: params.sourceContent.datesEligibilitySummary,
+            call_to_action: params.sourceContent.callToAction,
+          }
+        : undefined,
+      targetLanguage: params.targetLang,
+      locationLabel:
+        params.sourceContent?.locationLabel || params.opportunity.locationDetails || 'India',
+      voiceA: params.voiceA || 'Puck',
+      voiceB: params.voiceB || 'Kore',
+      customTranscript: params.customTranscript?.trim() || undefined,
+    },
+  });
+
+  if (error || !data?.data) {
+    const detail = error ? await extractEdgeErrorMessage(error) : 'No response from generate-content';
+    throw new Error(detail);
+  }
+
+  const payload = data.data as {
+    title?: string;
+    turns?: Array<{ speaker?: string; text?: string }>;
+    transcript?: string;
+    audioBase64?: string | null;
+    sampleRate?: number;
+    audioWarning?: string | null;
+  };
+
+  const turns = Array.isArray(payload.turns)
+    ? payload.turns.map((t, idx) => ({
+        speaker: (String(t.speaker ?? '').toLowerCase().includes('divya')
+          ? 'Divya'
+          : String(t.speaker ?? '').toLowerCase().includes('arjun')
+            ? 'Arjun'
+            : idx % 2 === 0
+              ? 'Arjun'
+              : 'Divya') as 'Arjun' | 'Divya',
+        text: String(t.text ?? '').trim(),
+      }))
+    : [];
+
+  return {
+    title: payload.title || params.opportunity.title,
+    turns,
+    transcript: payload.transcript || turns.map((t) => `${t.speaker}: ${t.text}`).join('\n'),
+    audioBase64: payload.audioBase64 ?? null,
+    sampleRate: payload.sampleRate || 24000,
+    audioWarning: payload.audioWarning ?? null,
+    provider: String(data.ttsModel || data.provider || 'gemini'),
+    usedAiScript: !params.customTranscript?.trim(),
+  };
+}

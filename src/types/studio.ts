@@ -278,7 +278,7 @@ export interface PublishingLog {
 }
 
 // Phase 4: Optional Video Studio
-export type VideoMode = 'talking_photo' | 'background_explainer' | 'poster_slideshow' | 'text_only';
+export type VideoMode = 'ai_podcast' | 'talking_photo' | 'background_explainer' | 'poster_slideshow' | 'text_only';
 
 export interface VideoProject {
   id: string;

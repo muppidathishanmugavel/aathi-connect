@@ -6,7 +6,135 @@ export interface VideoRenderSlide {
   body: string;
   footer: string;
   subtitle: string;
+  speakerLabel?: string;
   imageDataUrl?: string;
+}
+
+export interface PodcastDialogueTurn {
+  speaker: 'Arjun' | 'Divya';
+  text: string;
+}
+
+/** Wraps raw 16-bit mono linear PCM base64 audio (from Gemini TTS) into a browser-playable WAV Blob. */
+export function pcm16Base64ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
+  const binary = atob(base64Pcm);
+  const pcmLen = binary.length;
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM subchunk size
+  view.setUint16(20, 1, true); // Linear PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, 'data');
+  view.setUint32(40, pcmLen, true);
+
+  const pcmBytes = new Uint8Array(pcmLen);
+  for (let i = 0; i < pcmLen; i++) {
+    pcmBytes[i] = binary.charCodeAt(i);
+  }
+
+  return new Blob([header, pcmBytes], { type: 'audio/wav' });
+}
+
+export function parsePodcastTranscriptTurns(raw: string): PodcastDialogueTurn[] {
+  return raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line, idx) => {
+      const m = line.match(/^(Arjun|Divya)\s*:\s*(.+)$/i);
+      if (m) {
+        return {
+          speaker: m[1].toLowerCase() === 'divya' ? 'Divya' : 'Arjun',
+          text: m[2].trim(),
+        };
+      }
+      return { speaker: idx % 2 === 0 ? 'Arjun' : 'Divya', text: line };
+    });
+}
+
+export function createLocalPodcastFallbackTurns(params: {
+  title: string;
+  organisation: string;
+  details: string;
+  eligibility: string;
+  deadline: string;
+  applyUrl: string;
+  lang: LanguageCode;
+}): PodcastDialogueTurn[] {
+  if (params.lang === 'ta') {
+    return [
+      {
+        speaker: 'Arjun',
+        text: `வணக்கம் நேயர்களே! இன்று ${params.title} என்ற முக்கிய வாய்ப்பைப் பற்றி பார்க்கப்போகிறோம்.`,
+      },
+      {
+        speaker: 'Divya',
+        text: `ஆம், இதை ${params.organisation} அறிவித்துள்ளது. ${params.details.slice(0, 140)}`,
+      },
+      {
+        speaker: 'Arjun',
+        text: `யார் இதற்கு விண்ணப்பிக்கலாம்?`,
+      },
+      {
+        speaker: 'Divya',
+        text: `தகுதி: ${params.eligibility || 'அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்'}. கடைசி தேதி: ${params.deadline || 'விரைவில் சரிபார்க்கவும்'}.`,
+      },
+      {
+        speaker: 'Arjun',
+        text: `விண்ணப்பிக்க விரும்புவோர் எங்கே பார்க்க வேண்டும்?`,
+      },
+      {
+        speaker: 'Divya',
+        text: `${params.applyUrl || 'அதிகாரப்பூர்வ இணையதளத்தில்'} சரிபார்த்து விண்ணப்பிக்கவும். உடனடி தகவல்களுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்!`,
+      },
+    ];
+  }
+  return [
+    {
+      speaker: 'Arjun',
+      text: `Welcome to Aathi Connect! Today we are breaking down ${params.title}.`,
+    },
+    {
+      speaker: 'Divya',
+      text: `This announcement comes from ${params.organisation}. ${params.details.slice(0, 140)}`,
+    },
+    {
+      speaker: 'Arjun',
+      text: `Who is eligible and what is the deadline?`,
+    },
+    {
+      speaker: 'Divya',
+      text: `Eligibility: ${params.eligibility || 'Verify on the official notice'}. Deadline: ${params.deadline || 'Check official portal'}.`,
+    },
+    {
+      speaker: 'Arjun',
+      text: `Where can listeners apply safely?`,
+    },
+    {
+      speaker: 'Divya',
+      text: `Check the verified portal (${params.applyUrl || 'official notification'}) and join our Telegram channel t.me/aathisidea for daily updates!`,
+    },
+  ];
 }
 
 export type AmbientPreset = 'none' | 'warm_pad' | 'calm_chime';
@@ -292,9 +420,22 @@ export async function renderSlideshowVideoInBrowser(params: {
       ctx.textAlign = langMeta.isRtl ? 'right' : 'left';
       const anchorX = langMeta.isRtl ? width - 76 : 76;
 
+      let headlineStartY = 182;
+      if (slide.speakerLabel) {
+        const isHostB = slide.speakerLabel.toLowerCase().includes('divya');
+        ctx.fillStyle = isHostB ? '#4338CA' : '#0F766E';
+        ctx.fillRect(76, 134, 240, 38);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 20px "Noto Sans", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(slide.speakerLabel, 92, 160);
+        ctx.textAlign = langMeta.isRtl ? 'right' : 'left';
+        headlineStartY = 216;
+      }
+
       ctx.fillStyle = '#0F172A';
       ctx.font = `bold ${params.aspect === 'landscape' ? 38 : 34}px ${langMeta.fontFamily}`;
-      const nextY = wrapCanvasText(ctx, slide.headline, anchorX, 182, textMaxW, 48, 4);
+      const nextY = wrapCanvasText(ctx, slide.headline, anchorX, headlineStartY, textMaxW, 48, 3);
 
       ctx.fillStyle = '#334155';
       ctx.font = `400 25px ${langMeta.fontFamily}`;

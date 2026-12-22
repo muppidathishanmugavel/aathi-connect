@@ -36,14 +36,37 @@ const LANGUAGE_MAP: Record<string, { name: string; script: string; rtl?: boolean
 };
 
 interface GenerateRequest {
-  mode?: 'generate' | 'translate' | 'parse_raw';
+  mode?: 'generate' | 'translate' | 'parse_raw' | 'podcast';
   opportunity?: Record<string, unknown>;
   sourceContent?: Record<string, unknown>;
   rawText?: string;
+  customTranscript?: string;
+  voiceA?: string;
+  voiceB?: string;
   sourceLanguage?: string;
   targetLanguage?: string;
   writingStyle?: string;
   locationLabel?: string;
+}
+
+interface PodcastTurn {
+  speaker: 'Arjun' | 'Divya';
+  text: string;
+}
+
+function normalizePodcastTurns(raw: string): PodcastTurn[] {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return lines.map((line, idx) => {
+    const m = line.match(/^(Arjun|Divya)\s*:\s*(.+)$/i);
+    if (m) {
+      const sp = m[1].toLowerCase() === 'divya' ? 'Divya' : 'Arjun';
+      return { speaker: sp, text: m[2].trim() };
+    }
+    return { speaker: idx % 2 === 0 ? 'Arjun' : 'Divya', text: line };
+  });
 }
 
 function parseJsonSafe(rawText: string): Record<string, unknown> {
@@ -139,6 +162,201 @@ Deno.serve(async (req) => {
         'gemini-2.0-flash',
       ]),
     );
+
+    if (mode === 'podcast') {
+      const voiceA = (body.voiceA || 'Puck').trim();
+      const voiceB = (body.voiceB || 'Kore').trim();
+      let podcastTitle = String((body.opportunity?.title as string) || 'Aathi Connect Podcast');
+      let turns: PodcastTurn[] = [];
+      let transcript = '';
+      let scriptProvider = 'manual-transcript';
+
+      if (body.customTranscript?.trim()) {
+        turns = normalizePodcastTurns(body.customTranscript);
+        transcript = turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
+      } else {
+        const podcastPrompt = `Create a warm, natural 2-host public-awareness podcast script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
+HOSTS: "Arjun" (curious co-host asking practical questions) and "Divya" (clear, friendly host sharing verified answers).
+STRICT RULES:
+1. Keep total dialogue concise (6 to 8 short alternating turns, around 110-145 words total — roughly 45 to 60 seconds spoken).
+2. NEVER invent missing dates, fees, eligibility, or phone numbers. If missing, advise listeners to check the official portal.
+3. Preserve official organisation names, deadlines, fees, and mention Aathi Connect Telegram channel t.me/aathisidea once naturally at the end.
+4. Return STRICT JSON with exact keys:
+   title (string), turns (array of {"speaker": "Arjun" | "Divya", "text": string}).
+
+Opportunity JSON:
+${JSON.stringify(body.opportunity ?? {}, null, 2)}
+${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceContent, null, 2)}` : ''}`;
+
+        let scriptJson: Record<string, unknown> | null = null;
+        let lastErrStatus = 502;
+        let lastErrDetail = '';
+        let triedModel = candidateModels[0];
+
+        for (const modelName of candidateModels) {
+          triedModel = modelName;
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': geminiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: podcastPrompt }] }],
+                generationConfig: {
+                  responseMimeType: 'application/json',
+                  temperature: 0.4,
+                },
+              }),
+            },
+          );
+          if (res.ok) {
+            scriptJson = (await res.json()) as Record<string, unknown>;
+            scriptProvider = `gemini:${modelName}`;
+            break;
+          }
+          lastErrStatus = res.status;
+          lastErrDetail = await res.text();
+          if (res.status !== 404) break;
+        }
+
+        if (!scriptJson) {
+          return new Response(
+            JSON.stringify({
+              error: lastErrStatus === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
+              message: `Gemini Podcast Script HTTP ${lastErrStatus} (${triedModel}): ${lastErrDetail.slice(0, 280)}`,
+            }),
+            {
+              status: lastErrStatus === 429 ? 429 : 502,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            },
+          );
+        }
+
+        const cands = scriptJson.candidates as Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }> | undefined;
+        const parsedScript = parseJsonSafe(cands?.[0]?.content?.parts?.[0]?.text ?? '{}');
+        if (typeof parsedScript.title === 'string' && parsedScript.title.trim()) {
+          podcastTitle = parsedScript.title.trim();
+        }
+        if (Array.isArray(parsedScript.turns)) {
+          turns = parsedScript.turns
+            .map((item, idx) => {
+              const obj = item as { speaker?: string; text?: string };
+              const sp = String(obj.speaker ?? '').toLowerCase().includes('divya')
+                ? 'Divya'
+                : String(obj.speaker ?? '').toLowerCase().includes('arjun')
+                  ? 'Arjun'
+                  : idx % 2 === 0
+                    ? 'Arjun'
+                    : 'Divya';
+              return { speaker: sp as 'Arjun' | 'Divya', text: String(obj.text ?? '').trim() };
+            })
+            .filter((t) => t.text.length > 0);
+        }
+        if (turns.length === 0 && typeof parsedScript.transcript === 'string') {
+          turns = normalizePodcastTurns(parsedScript.transcript);
+        }
+        transcript = turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
+      }
+
+      // Synthesize 2-speaker podcast audio via Gemini Multi-Speaker TTS
+      const ttsModels = ['gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-tts'];
+      let audioBase64: string | null = null;
+      let audioMimeType = 'audio/L16;codec=pcm;rate=24000';
+      let sampleRate = 24000;
+      let ttsUsedModel: string | null = null;
+      let audioWarning: string | null = null;
+
+      for (const ttsModel of ttsModels) {
+        const ttsRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': geminiKey,
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  multiSpeakerVoiceConfig: {
+                    speakerVoiceConfigs: [
+                      {
+                        speaker: 'Arjun',
+                        voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } },
+                      },
+                      {
+                        speaker: 'Divya',
+                        voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } },
+                      },
+                    ],
+                  },
+                },
+              },
+            }),
+          },
+        );
+
+        if (ttsRes.ok) {
+          const ttsJson = (await ttsRes.json()) as {
+            candidates?: Array<{
+              content?: {
+                parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
+              };
+            }>;
+          };
+          const audioPart = ttsJson.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+          if (audioPart?.inlineData?.data) {
+            audioBase64 = audioPart.inlineData.data;
+            audioMimeType = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+            const rateMatch = audioMimeType.match(/rate=(\d+)/i);
+            if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
+            ttsUsedModel = ttsModel;
+            audioWarning = null;
+            break;
+          }
+          audioWarning = `${ttsModel} returned no inline audio data.`;
+          break;
+        }
+
+        const errBody = await ttsRes.text();
+        audioWarning = `Gemini TTS HTTP ${ttsRes.status} (${ttsModel}): ${errBody.slice(0, 220)}`;
+        if (ttsRes.status !== 404) break;
+      }
+
+      return new Response(
+        JSON.stringify({
+          provider: scriptProvider,
+          ttsModel: ttsUsedModel,
+          targetLanguage: targetCode,
+          data: {
+            title: podcastTitle,
+            turns,
+            transcript,
+            audioBase64,
+            audioMimeType,
+            sampleRate,
+            audioWarning,
+          },
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
 
     const sharedRules = `STRICT FACTUAL & MULTILINGUAL RULES:
 1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. If missing, state clearly to verify on the official notification.
