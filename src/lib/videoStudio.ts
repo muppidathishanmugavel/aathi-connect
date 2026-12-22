@@ -82,59 +82,84 @@ export function createLocalPodcastFallbackTurns(params: {
   lang: LanguageCode;
 }): PodcastDialogueTurn[] {
   if (params.lang === 'ta') {
-    return [
+    const turns: PodcastDialogueTurn[] = [
       {
         speaker: 'Arjun',
-        text: `வணக்கம் நேயர்களே! இன்று ${params.title} என்ற முக்கிய வாய்ப்பைப் பற்றி பார்க்கப்போகிறோம்.`,
+        text: `வணக்கம் நேயர்களே! இன்று ${params.title} பற்றிய முக்கிய தகவலை பார்க்கப்போகிறோம்.`,
       },
       {
         speaker: 'Divya',
-        text: `ஆம், இதை ${params.organisation} அறிவித்துள்ளது. ${params.details.slice(0, 140)}`,
-      },
-      {
-        speaker: 'Arjun',
-        text: `யார் இதற்கு விண்ணப்பிக்கலாம்?`,
-      },
-      {
-        speaker: 'Divya',
-        text: `தகுதி: ${params.eligibility || 'அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்'}. கடைசி தேதி: ${params.deadline || 'விரைவில் சரிபார்க்கவும்'}.`,
-      },
-      {
-        speaker: 'Arjun',
-        text: `விண்ணப்பிக்க விரும்புவோர் எங்கே பார்க்க வேண்டும்?`,
-      },
-      {
-        speaker: 'Divya',
-        text: `${params.applyUrl || 'அதிகாரப்பூர்வ இணையதளத்தில்'} சரிபார்த்து விண்ணப்பிக்கவும். உடனடி தகவல்களுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்!`,
+        text: `${params.organisation ? `இதை ${params.organisation} அறிவித்துள்ளது. ` : ''}${params.details.slice(0, 150)}`,
       },
     ];
+    if (params.eligibility || params.deadline) {
+      turns.push(
+        {
+          speaker: 'Arjun',
+          text: 'இதில் முக்கிய தகுதி மற்றும் விவரங்கள் என்ன?',
+        },
+        {
+          speaker: 'Divya',
+          text: [
+            params.eligibility ? `தகுதி: ${params.eligibility}.` : '',
+            params.deadline ? `கடைசி தேதி: ${params.deadline}.` : '',
+          ]
+            .filter(Boolean)
+            .join(' '),
+        },
+      );
+    }
+    turns.push(
+      {
+        speaker: 'Arjun',
+        text: 'விண்ணப்பிக்க விரும்புவோர் எங்கே பார்க்க வேண்டும்?',
+      },
+      {
+        speaker: 'Divya',
+        text: `${params.applyUrl ? `${params.applyUrl} இணையதளத்தில் விண்ணப்பிக்கலாம். ` : ''}மேலும் உடனடி தகவல்களுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்!`,
+      },
+    );
+    return turns;
   }
-  return [
+
+  const turns: PodcastDialogueTurn[] = [
     {
       speaker: 'Arjun',
       text: `Welcome to Aathi Connect! Today we are breaking down ${params.title}.`,
     },
     {
       speaker: 'Divya',
-      text: `This announcement comes from ${params.organisation}. ${params.details.slice(0, 140)}`,
-    },
-    {
-      speaker: 'Arjun',
-      text: `Who is eligible and what is the deadline?`,
-    },
-    {
-      speaker: 'Divya',
-      text: `Eligibility: ${params.eligibility || 'Verify on the official notice'}. Deadline: ${params.deadline || 'Check official portal'}.`,
-    },
-    {
-      speaker: 'Arjun',
-      text: `Where can listeners apply safely?`,
-    },
-    {
-      speaker: 'Divya',
-      text: `Check the verified portal (${params.applyUrl || 'official notification'}) and join our Telegram channel t.me/aathisidea for daily updates!`,
+      text: `${params.organisation ? `This comes from ${params.organisation}. ` : ''}${params.details.slice(0, 150)}`,
     },
   ];
+  if (params.eligibility || params.deadline) {
+    turns.push(
+      {
+        speaker: 'Arjun',
+        text: 'What are the key requirements and dates?',
+      },
+      {
+        speaker: 'Divya',
+        text: [
+          params.eligibility ? `Eligibility: ${params.eligibility}.` : '',
+          params.deadline ? `Deadline: ${params.deadline}.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      },
+    );
+  }
+  turns.push(
+    {
+      speaker: 'Arjun',
+      text: 'How can listeners apply or stay updated?',
+    },
+    {
+      speaker: 'Divya',
+      text: `${params.applyUrl ? `Visit ${params.applyUrl} to apply. ` : ''}Join our Telegram channel t.me/aathisidea for verified daily updates!`,
+    },
+  );
+  return turns;
 }
 
 export type AmbientPreset = 'none' | 'warm_pad' | 'calm_chime';

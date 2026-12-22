@@ -169,23 +169,20 @@ export async function createDefaultPosterProject(
   const qrTarget = opp.applicationUrl.trim() || opp.sourceUrl.trim();
   const qrCodeDataUrl = qrTarget ? await generateQrDataUrl(qrTarget) : undefined;
 
-  const deadlineText =
-    opp.applicationDeadline.trim() ||
-    opp.importantDates.trim() ||
-    (languageCode === 'ta' ? 'அதிகாரப்பூர்வ தேதி பார்க்கவும்' : 'Check official notification');
+  const deadlineText = opp.applicationDeadline.trim() || opp.importantDates.trim();
 
   const locationText =
     contentVersion?.locationLabel || buildLocationLabel(opp, languageCode);
 
   const cleanTitle = cleanMarkdownInline(contentVersion?.shortHeadline || opp.title) || 'Opportunity Title';
-  const cleanOrg = cleanMarkdownInline(opp.organisationName) || 'Organisation Name';
+  const cleanOrg = cleanMarkdownInline(opp.organisationName);
 
   const detailsText =
     contentVersion?.shortPosterText ||
     [
+      opp.benefits ? `${languageCode === 'ta' ? 'பயன்' : 'Benefit'}: ${opp.benefits}` : '',
       opp.eligibility ? `${languageCode === 'ta' ? 'தகுதி' : 'Eligibility'}: ${opp.eligibility}` : '',
       opp.fees ? `${languageCode === 'ta' ? 'கட்டணம்' : 'Fees'}: ${opp.fees}` : '',
-      opp.benefits ? `${languageCode === 'ta' ? 'பயன்' : 'Benefit'}: ${opp.benefits}` : '',
     ]
       .filter(Boolean)
       .join(' | ') ||
@@ -193,9 +190,11 @@ export async function createDefaultPosterProject(
 
   const ctaText =
     contentVersion?.callToAction ||
-    (languageCode === 'ta'
-      ? `விண்ணப்பிக்க: ${qrTarget || 'அதிகாரப்பூர்வ இணையதளம் பார்க்கவும்'}`
-      : `Apply / Details: ${qrTarget || 'See official website'}`);
+    (qrTarget
+      ? languageCode === 'ta'
+        ? `விண்ணப்பிக்க: ${qrTarget}`
+        : `Apply / Details: ${qrTarget}`
+      : '');
 
   const contactText = [opp.contactMobile, opp.contactEmail].filter(Boolean).join(' • ');
 
@@ -261,7 +260,7 @@ export async function createDefaultPosterProject(
           fontWeight: '600',
           color: palette.primary,
           textAlign: textAlignDefault,
-          visible: true,
+          visible: Boolean(cleanOrg),
         },
         {
           id: 'details',
@@ -286,13 +285,13 @@ export async function createDefaultPosterProject(
           yPct: 81,
           widthPct: 36,
           heightPct: 12,
-          text: `${languageCode === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadlineText}`,
+          text: deadlineText ? `${languageCode === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadlineText}` : '',
           fontSizePx: 20,
           fontWeight: '700',
           color: '#FFFFFF',
           backgroundColor: palette.primary,
           textAlign: 'center',
-          visible: true,
+          visible: Boolean(deadlineText),
         },
         {
           id: 'cta_bar',
@@ -308,7 +307,7 @@ export async function createDefaultPosterProject(
           color: palette.textPrimary,
           backgroundColor: palette.surface,
           textAlign: textAlignDefault,
-          visible: true,
+          visible: Boolean(ctaText),
         },
         {
           id: 'qr_code',
@@ -398,7 +397,7 @@ export async function createDefaultPosterProject(
           fontWeight: '600',
           color: palette.primary,
           textAlign: textAlignDefault,
-          visible: true,
+          visible: Boolean(cleanOrg),
         },
         {
           id: 'details',
@@ -423,13 +422,13 @@ export async function createDefaultPosterProject(
           yPct: 73,
           widthPct: 58,
           heightPct: 8,
-          text: `📅 ${languageCode === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadlineText}`,
+          text: deadlineText ? `📅 ${languageCode === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadlineText}` : '',
           fontSizePx: 23,
           fontWeight: '700',
           color: '#FFFFFF',
           backgroundColor: palette.primary,
           textAlign: textAlignDefault,
-          visible: true,
+          visible: Boolean(deadlineText),
         },
         {
           id: 'qr_code',
@@ -456,7 +455,7 @@ export async function createDefaultPosterProject(
           color: palette.textPrimary,
           backgroundColor: palette.surface,
           textAlign: textAlignDefault,
-          visible: true,
+          visible: Boolean(ctaText),
         },
         {
           id: 'contact_info',

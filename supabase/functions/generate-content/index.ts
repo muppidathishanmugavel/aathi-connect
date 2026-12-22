@@ -179,7 +179,7 @@ Deno.serve(async (req) => {
 HOSTS: "Arjun" (curious co-host asking practical questions) and "Divya" (clear, friendly host sharing verified answers).
 STRICT RULES:
 1. Keep total dialogue concise (6 to 8 short alternating turns, around 110-145 words total — roughly 45 to 60 seconds spoken).
-2. NEVER invent missing dates, fees, eligibility, or phone numbers. If missing, advise listeners to check the official portal.
+2. NEVER invent missing dates, fees, eligibility, or phone numbers, and NEVER say "Not mentioned", "Not specified", "Check official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field like deadline or fee is empty/missing, simply skip mentioning it and focus naturally on the details that ARE present.
 3. Preserve official organisation names, deadlines, fees, and mention Aathi Connect Telegram channel t.me/aathisidea once naturally at the end.
 4. Return STRICT JSON with exact keys:
    title (string), turns (array of {"speaker": "Arjun" | "Divya", "text": string}).
@@ -359,7 +359,7 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
     }
 
     const sharedRules = `STRICT FACTUAL & MULTILINGUAL RULES:
-1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. If missing, state clearly to verify on the official notification.
+1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. Do NOT write placeholder text such as "Not mentioned", "Not specified", "Verify on official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field is empty or not provided, OMIT that line/mention completely and include only the facts that ARE present.
 2. PRESERVE verbatim: all URLs, email addresses, mobile numbers, dates, fees/amounts, official organisation names, and official scheme names. Do NOT translate URLs or distort official organisation/scheme names.
 3. Avoid clickbait, exaggerated claims, fake urgency, or unverified promises.
 4. Target Language: ${targetMeta.name} using proper Unicode ${targetMeta.script} script${targetMeta.rtl ? ' (Right-to-Left)' : ''}.

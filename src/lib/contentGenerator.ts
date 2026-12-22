@@ -216,22 +216,31 @@ export function generateDeterministicContent(
   ).map((h) => h.tag);
   const seoKeywords = buildKeywords(opp, targetLang);
 
-  const notSpecified =
-    uiOrTa === 'ta'
-      ? 'அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்'
-      : 'Verify on official notification';
+  const cleanRealValue = (val: string): string => {
+    const t = val.trim();
+    if (!t) return '';
+    if (
+      /^(?:not\s+mentioned|not\s+specified|not\s+available|n\/?a|none|nil|unknown|null|verify\s+on\s+official\s+notification|அதிகாரப்பூர்வ\s+அறிவிப்பில்\s+சரிபார்க்கவும்)$/i.test(
+        t,
+      )
+    ) {
+      return '';
+    }
+    return t;
+  };
+
   const title =
     cleanMarkdownInline(opp.title) ||
     (uiOrTa === 'ta' ? 'தலைப்பு சேர்க்கப்படவில்லை' : 'Untitled Opportunity');
-  const org = cleanMarkdownInline(opp.organisationName) || notSpecified;
-  const deadline = opp.applicationDeadline.trim() || opp.importantDates.trim() || notSpecified;
-  const eligibility = opp.eligibility.trim() || opp.qualification.trim() || notSpecified;
-  const ageLimit = opp.ageLimit.trim();
-  const fees = opp.fees.trim() || notSpecified;
-  const benefits = opp.benefits.trim();
-  const requiredDocs = opp.requiredDocuments.trim();
-  const applyLink = opp.applicationUrl.trim() || opp.sourceUrl.trim() || notSpecified;
-  const sourceLink = opp.sourceUrl.trim();
+  const org = cleanMarkdownInline(cleanRealValue(opp.organisationName));
+  const deadline = cleanRealValue(opp.applicationDeadline) || cleanRealValue(opp.importantDates);
+  const eligibility = cleanRealValue(opp.eligibility) || cleanRealValue(opp.qualification);
+  const ageLimit = cleanRealValue(opp.ageLimit);
+  const fees = cleanRealValue(opp.fees);
+  const benefits = cleanRealValue(opp.benefits);
+  const requiredDocs = cleanRealValue(opp.requiredDocuments);
+  const applyLink = cleanRealValue(opp.applicationUrl) || cleanRealValue(opp.sourceUrl);
+  const sourceLink = cleanRealValue(opp.sourceUrl);
   const contactLine = formatContactBlock(opp, targetLang);
 
   const isPhase2UnverifiedLang = targetLang !== 'en' && targetLang !== 'ta';
@@ -257,44 +266,45 @@ export function generateDeterministicContent(
   const summaryLines =
     uiOrTa === 'ta'
       ? [
-          `நிறுவனம்: ${org}`,
+          org ? `நிறுவனம்: ${org}` : '',
           `வகை: ${categoryLabel}`,
           `இடம்: ${locationLabel}`,
-          `தகுதி: ${eligibility}${ageLimit ? ` | வயது வரம்பு: ${ageLimit}` : ''}`,
-          `கட்டணம்: ${fees}`,
-          `கடைசி தேதி / முக்கிய தேதிகள்: ${deadline}`,
+          eligibility || ageLimit
+            ? `தகுதி: ${[eligibility, ageLimit ? `வயது வரம்பு: ${ageLimit}` : ''].filter(Boolean).join(' | ')}`
+            : '',
+          fees ? `கட்டணம்: ${fees}` : '',
+          deadline ? `கடைசி தேதி / முக்கிய தேதிகள்: ${deadline}` : '',
           benefits ? `பயன்கள்: ${benefits}` : '',
           requiredDocs ? `தேவையான ஆவணங்கள்: ${requiredDocs}` : '',
           contactLine,
-          `விண்ணப்ப / அதிகாரப்பூர்வ இணைப்பு: ${applyLink}`,
+          applyLink ? `விண்ணப்ப / அதிகாரப்பூர்வ இணைப்பு: ${applyLink}` : '',
         ].filter(Boolean)
       : [
-          `Organisation: ${org}`,
+          org ? `Organisation: ${org}` : '',
           `Category: ${categoryLabel}`,
           `Location: ${locationLabel}`,
-          `Eligibility: ${eligibility}${ageLimit ? ` | Age Limit: ${ageLimit}` : ''}`,
-          `Fees: ${fees}`,
-          `Deadline / Important Dates: ${deadline}`,
+          eligibility || ageLimit
+            ? `Eligibility: ${[eligibility, ageLimit ? `Age Limit: ${ageLimit}` : ''].filter(Boolean).join(' | ')}`
+            : '',
+          fees ? `Fees: ${fees}` : '',
+          deadline ? `Deadline / Important Dates: ${deadline}` : '',
           benefits ? `Benefits: ${benefits}` : '',
           requiredDocs ? `Required Documents: ${requiredDocs}` : '',
           contactLine,
-          `Apply / Official Link: ${applyLink}`,
+          applyLink ? `Apply / Official Link: ${applyLink}` : '',
         ].filter(Boolean);
 
   const datesEligibilitySummary = summaryLines.join('\n');
 
-  const cta =
-    uiOrTa === 'ta'
-      ? applyLink !== notSpecified
-        ? `விண்ணப்பிக்க மற்றும் முழு விவரங்களுக்கு அதிகாரப்பூர்வ இணையதளத்தை பார்க்கவும்: ${applyLink}`
-        : `அதிகாரப்பூர்வ அறிவிப்பில் முழு விவரங்களையும் சரிபார்த்து விண்ணப்பிக்கவும்.`
-      : applyLink !== notSpecified
-        ? `Read the official notification carefully and apply here: ${applyLink}`
-        : `Check the official notification for verified application instructions.`;
+  const cta = applyLink
+    ? uiOrTa === 'ta'
+      ? `விண்ணப்பிக்க மற்றும் முழு விவரங்களுக்கு அதிகாரப்பூர்வ இணையதளத்தை பார்க்கவும்: ${applyLink}`
+      : `Read the official details carefully and apply here: ${applyLink}`
+    : '';
 
-  const shortHeadline = `${title} — ${org} (${locationLabel})`;
-  const fullDesc = opp.description.trim() || notSpecified;
-  const igSummary = buildInstagramSummary(fullDesc, 220);
+  const shortHeadline = org ? `${title} — ${org} (${locationLabel})` : `${title} (${locationLabel})`;
+  const fullDesc = opp.description.trim();
+  const igSummary = fullDesc ? buildInstagramSummary(fullDesc, 220) : '';
 
   const detailedPost = appendTelegramInvite(
     [
@@ -304,13 +314,12 @@ export function generateDeterministicContent(
       fullDesc,
       '',
       datesEligibilitySummary,
-      '',
-      cta,
+      cta ? `\n${cta}` : '',
       sourceLink && sourceLink !== applyLink
         ? `${uiOrTa === 'ta' ? 'ஆதார இணைப்பு' : 'Source URL'}: ${sourceLink}`
         : '',
     ]
-      .filter((l) => l !== undefined)
+      .filter(Boolean)
       .join('\n')
       .trim(),
     targetLang,
@@ -326,11 +335,10 @@ export function generateDeterministicContent(
       '',
       `📍 ${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
       benefits ? `🎁 ${uiOrTa === 'ta' ? 'பயன் / மானியம்' : 'Benefit'}: ${smartWordTrim(benefits, 110)}` : '',
-      `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}`,
-      `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-      `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-      '',
-      cta,
+      eligibility ? `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}` : '',
+      deadline ? `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}` : '',
+      fees ? `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}` : '',
+      cta ? `\n${cta}` : '',
       '',
       hashtags.join(' '),
     ]
@@ -342,42 +350,44 @@ export function generateDeterministicContent(
 
   const facebookDescription = appendTelegramInvite(
     [
-      `${title} | ${org} (${locationLabel})`,
+      org ? `${title} | ${org} (${locationLabel})` : `${title} (${locationLabel})`,
       '',
       intro,
-      '',
-      `📋 ${uiOrTa === 'ta' ? 'முழு விவரங்கள் & அளவுகள்' : 'Full Details & Specifications'}:`,
-      fullDesc,
+      fullDesc
+        ? `\n📋 ${uiOrTa === 'ta' ? 'முழு விவரங்கள் & அளவுகள்' : 'Full Details & Specifications'}:\n${fullDesc}`
+        : '',
       '',
       datesEligibilitySummary,
-      '',
-      cta,
+      cta ? `\n${cta}` : '',
       '',
       `🔎 ${uiOrTa === 'ta' ? 'தேடல் தலைப்புகள் (SEO)' : 'Topics'}: ${seoKeywords.slice(0, 5).join(' • ')}`,
       hashtags.slice(0, 6).join(' '),
-    ].join('\n'),
+    ]
+      .filter(Boolean)
+      .join('\n'),
     targetLang,
     'fb',
   );
 
-  const youtubeTitle = smartWordTrim(`${title} | ${locationLabel} | ${org}`, 98);
+  const youtubeTitle = smartWordTrim(
+    [title, locationLabel, org].filter(Boolean).join(' | '),
+    98,
+  );
   const youtubeDescription = appendTelegramInvite(
     [
-      `${title} — ${org} (${locationLabel})`,
-      '',
-      fullDesc,
+      org ? `${title} — ${org} (${locationLabel})` : `${title} (${locationLabel})`,
+      fullDesc ? `\n${fullDesc}` : '',
       '',
       `--- ${uiOrTa === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
       datesEligibilitySummary,
-      '',
-      cta,
+      cta ? `\n${cta}` : '',
       sourceLink ? `${uiOrTa === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
       '',
       `SEO Keywords: ${seoKeywords.join(', ')}`,
       '',
       uiOrTa === 'ta'
-        ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது. விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அறிவிப்பை சரிபார்க்கவும்.'
-        : 'Disclaimer: Shared for public awareness. Always verify final dates and terms on the official notification before applying.',
+        ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது.'
+        : 'Disclaimer: Shared for public awareness and educational guidance.',
       '',
       hashtags.slice(0, 6).join(' '),
     ]
@@ -390,15 +400,13 @@ export function generateDeterministicContent(
   const whatsappMessage = appendTelegramInvite(
     [
       `*${title}*`,
-      `🏛 ${org}`,
+      org ? `🏛 ${org}` : '',
       `📍 ${locationLabel}`,
-      `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}`,
-      `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
-      `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-      '',
-      smartWordTrim(fullDesc, 260),
-      '',
-      `🔗 ${applyLink}`,
+      eligibility ? `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}` : '',
+      deadline ? `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}` : '',
+      fees ? `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}` : '',
+      fullDesc ? `\n${smartWordTrim(fullDesc, 260)}` : '',
+      applyLink ? `\n🔗 ${applyLink}` : '',
       contactLine ? `📞 ${contactLine}` : '',
     ]
       .filter(Boolean)
@@ -408,35 +416,43 @@ export function generateDeterministicContent(
   );
 
   const telegramMessage = [
-    `${title} (${org})`,
-    `${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel} | ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-    `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `${uiOrTa === 'ta' ? 'இணைப்பு' : 'Link'}: ${applyLink}`,
+    org ? `${title} (${org})` : title,
+    [
+      `${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
+      deadline ? `${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | '),
+    eligibility ? `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}` : '',
+    applyLink ? `${uiOrTa === 'ta' ? 'இணைப்பு' : 'Link'}: ${applyLink}` : '',
     hashtags.slice(0, 5).join(' '),
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const shortPosterText = [
     org,
-    `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
-    `${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
-    `${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
-  ].join(' • ');
+    benefits ? `${uiOrTa === 'ta' ? 'பயன்' : 'Benefit'}: ${benefits}` : '',
+    eligibility ? `${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}` : '',
+    fees ? `${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}` : '',
+    deadline ? `${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}` : '',
+  ]
+    .filter(Boolean)
+    .join(' • ');
 
   const websiteBlogArticle = [
     `# ${title} — ${locationLabel}`,
     '',
-    `**${uiOrTa === 'ta' ? 'நிறுவனம்' : 'Organisation'}:** ${org}  `,
+    org ? `**${uiOrTa === 'ta' ? 'நிறுவனம்' : 'Organisation'}:** ${org}  ` : '',
     `**${uiOrTa === 'ta' ? 'வகை' : 'Category'}:** ${categoryLabel}  `,
     `**${uiOrTa === 'ta' ? 'பகுதி' : 'Location'}:** ${locationLabel}`,
-    '',
-    `## ${uiOrTa === 'ta' ? 'முழு விவரங்கள் மற்றும் அளவுகள்' : 'Overview & Full Specifications'}`,
-    fullDesc,
+    fullDesc
+      ? `\n## ${uiOrTa === 'ta' ? 'முழு விவரங்கள் மற்றும் அளவுகள்' : 'Overview & Full Specifications'}\n${fullDesc}`
+      : '',
     '',
     `## ${uiOrTa === 'ta' ? 'தகுதி மற்றும் முக்கிய தேதிகள்' : 'Eligibility & Important Dates'}`,
     datesEligibilitySummary,
-    '',
-    `## ${uiOrTa === 'ta' ? 'எப்படி விண்ணப்பிப்பது?' : 'How to Apply'}`,
-    cta,
+    cta ? `\n## ${uiOrTa === 'ta' ? 'எப்படி விண்ணப்பிப்பது?' : 'How to Apply'}\n${cta}` : '',
     opp.additionalNotes.trim()
       ? `\n## ${uiOrTa === 'ta' ? 'கூடுதல் குறிப்புகள்' : 'Additional Notes'}\n${opp.additionalNotes.trim()}`
       : '',

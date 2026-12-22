@@ -287,6 +287,14 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     const eligibility = activeVersion?.datesEligibilitySummary || activeOpp!.eligibility;
     const cta = activeVersion?.callToAction || activeOpp!.applicationUrl || 'See official portal';
 
+    const deadlineVal = activeOpp!.applicationDeadline || activeOpp!.importantDates;
+    const footerSummary = [
+      activeOpp!.organisationName,
+      deadlineVal ? `Deadline: ${deadlineVal}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
     if (mode === 'ai_podcast') {
       const turns = customScript.trim()
         ? parsePodcastTranscriptTurns(customScript)
@@ -297,7 +305,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
               organisation: activeOpp!.organisationName,
               details,
               eligibility,
-              deadline: activeOpp!.applicationDeadline || activeOpp!.importantDates,
+              deadline: deadlineVal,
               applyUrl: activeOpp!.applicationUrl || activeOpp!.sourceUrl,
               lang,
             });
@@ -307,8 +315,8 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
         body: turn.text,
         footer:
           idx === turns.length - 1
-            ? `${cta} • t.me/aathisidea`
-            : `${activeOpp!.organisationName} • Deadline: ${activeOpp!.applicationDeadline || 'Check official notice'}`,
+            ? [cta, 't.me/aathisidea'].filter(Boolean).join(' • ')
+            : footerSummary || 'Aathi Connect Studio',
         subtitle: `${turn.speaker}: ${turn.text}`,
         imageDataUrl: presenterPhotoUrl,
       }));
@@ -330,15 +338,15 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
       {
         headline,
         body: details,
-        footer: `${activeOpp!.organisationName} • Deadline: ${activeOpp!.applicationDeadline || 'Check official notice'}`,
+        footer: footerSummary || 'Aathi Connect Studio',
         subtitle: headline,
         imageDataUrl: presenterPhotoUrl,
       },
       {
         headline: lang === 'ta' ? 'தகுதி மற்றும் விண்ணப்ப விவரங்கள்' : 'Eligibility & How to Apply',
-        body: eligibility,
+        body: eligibility || details,
         footer: cta,
-        subtitle: cta,
+        subtitle: cta || headline,
       },
     ];
   }
