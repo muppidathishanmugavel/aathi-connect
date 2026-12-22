@@ -132,22 +132,55 @@ function styleIntro(style: WritingStyle, lang: LanguageCode): string {
   }
 }
 
+function smartWordTrim(text: string, maxChars: number): string {
+  const clean = text.replace(/\n{3,}/g, '\n\n').trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const lastBreak = Math.max(slice.lastIndexOf('\n'), slice.lastIndexOf('. '), slice.lastIndexOf(' '));
+  const cut = lastBreak > maxChars * 0.45 ? slice.slice(0, lastBreak) : slice;
+  return `${cut.replace(/[.,;:\-\s]+$/, '').trim()}…`;
+}
+
+function buildInstagramSummary(description: string, maxChars = 220): string {
+  const lines = description
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const highlightLines = lines.filter(
+    (l) =>
+      !/^(?:unit\s+specifications?|shed\s+size|frame\s+size|tank\s+size|dimensions?|measurements?)\b/i.test(l) &&
+      !/\b\d+\s*(?:x|×)\s*\d+.*\b(?:ft|feet|cm|mm|inch|sqft|sq\.?\s*ft)\b/i.test(l) &&
+      !/^\d+\s+tanks?\b/i.test(l),
+  );
+  const candidate = (highlightLines.length > 0 ? highlightLines : lines).join(' ');
+  return smartWordTrim(candidate, maxChars);
+}
+
 function buildKeywords(opp: Opportunity, lang: LanguageCode): string[] {
   const locationLabel = buildLocationLabel(opp, lang);
   const categoryLabel = CATEGORY_LABELS[opp.category][lang === 'ta' ? 'ta' : 'en'];
+  const title = cleanMarkdownInline(opp.title);
+  const org = cleanMarkdownInline(opp.organisationName);
+  const shortTitle = title.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const yearMatch = opp.applicationDeadline.match(/202\d/)?.[0] ?? String(new Date().getFullYear());
+
   const items = [
-    cleanMarkdownInline(opp.title),
-    cleanMarkdownInline(opp.organisationName),
-    categoryLabel,
-    locationLabel,
+    title,
+    shortTitle && locationLabel ? `${shortTitle} ${locationLabel}` : '',
+    shortTitle ? `${shortTitle} ${lang === 'ta' ? 'விண்ணப்பம்' : 'apply online'}` : '',
+    shortTitle && yearMatch ? `${shortTitle} ${yearMatch}` : '',
+    shortTitle ? `${shortTitle} ${lang === 'ta' ? 'தகுதி' : 'eligibility benefits'}` : '',
+    org && categoryLabel ? `${org} ${categoryLabel}` : org,
+    categoryLabel && locationLabel ? `${categoryLabel} ${locationLabel}` : categoryLabel,
     cleanMarkdownInline(opp.qualification),
     opp.fees.trim().toLowerCase().includes('free')
       ? lang === 'ta'
         ? 'இலவசம்'
         : 'Free opportunity'
       : '',
+    ...(opp.manualTrendingKeywords ?? []).map((k) => cleanMarkdownInline(k)),
   ].filter(Boolean);
-  return Array.from(new Set(items)).slice(0, 8);
+  return Array.from(new Set(items)).slice(0, 10);
 }
 
 function formatContactBlock(opp: Opportunity, lang: LanguageCode): string {
@@ -260,13 +293,15 @@ export function generateDeterministicContent(
         : `Check the official notification for verified application instructions.`;
 
   const shortHeadline = `${title} — ${org} (${locationLabel})`;
+  const fullDesc = opp.description.trim() || notSpecified;
+  const igSummary = buildInstagramSummary(fullDesc, 220);
 
   const detailedPost = appendTelegramInvite(
     [
       intro,
       '',
-      `${title}`,
-      opp.description.trim() || notSpecified,
+      `${title} (${locationLabel})`,
+      fullDesc,
       '',
       datesEligibilitySummary,
       '',
@@ -284,54 +319,61 @@ export function generateDeterministicContent(
 
   const instagramCaption = appendTelegramInvite(
     [
-      `${shortHeadline}`,
+      `${title} — ${locationLabel}`,
       '',
       intro,
-      opp.description.trim().slice(0, 420),
+      igSummary,
       '',
       `📍 ${uiOrTa === 'ta' ? 'இடம்' : 'Location'}: ${locationLabel}`,
-      `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+      benefits ? `🎁 ${uiOrTa === 'ta' ? 'பயன் / மானியம்' : 'Benefit'}: ${smartWordTrim(benefits, 110)}` : '',
+      `🎓 ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}`,
       `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Deadline'}: ${deadline}`,
       `💳 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
       '',
       cta,
       '',
       hashtags.join(' '),
-    ].join('\n'),
+    ]
+      .filter(Boolean)
+      .join('\n'),
     targetLang,
     'ig',
   );
 
   const facebookDescription = appendTelegramInvite(
     [
-      `${shortHeadline}`,
+      `${title} | ${org} (${locationLabel})`,
       '',
       intro,
       '',
-      opp.description.trim() || notSpecified,
+      `📋 ${uiOrTa === 'ta' ? 'முழு விவரங்கள் & அளவுகள்' : 'Full Details & Specifications'}:`,
+      fullDesc,
       '',
       datesEligibilitySummary,
       '',
       cta,
       '',
-      hashtags.slice(0, 5).join(' '),
+      `🔎 ${uiOrTa === 'ta' ? 'தேடல் தலைப்புகள் (SEO)' : 'Topics'}: ${seoKeywords.slice(0, 5).join(' • ')}`,
+      hashtags.slice(0, 6).join(' '),
     ].join('\n'),
     targetLang,
     'fb',
   );
 
-  const youtubeTitle = `${title} | ${org} | ${locationLabel}`.slice(0, 98);
+  const youtubeTitle = smartWordTrim(`${title} | ${locationLabel} | ${org}`, 98);
   const youtubeDescription = appendTelegramInvite(
     [
-      `${title} — ${org}`,
+      `${title} — ${org} (${locationLabel})`,
       '',
-      opp.description.trim() || notSpecified,
+      fullDesc,
       '',
       `--- ${uiOrTa === 'ta' ? 'முக்கிய விவரங்கள்' : 'KEY DETAILS'} ---`,
       datesEligibilitySummary,
       '',
       cta,
       sourceLink ? `${uiOrTa === 'ta' ? 'அதிகாரப்பூர்வ ஆதாரம்' : 'Official Source'}: ${sourceLink}` : '',
+      '',
+      `SEO Keywords: ${seoKeywords.join(', ')}`,
       '',
       uiOrTa === 'ta'
         ? 'பொறுப்புத் துறப்பு: இந்த தகவல் பொதுமக்கள் நலனுக்காக பகிரப்படுகிறது. விண்ணப்பிக்கும் முன் அதிகாரப்பூர்வ அறிவிப்பை சரிபார்க்கவும்.'
@@ -350,11 +392,11 @@ export function generateDeterministicContent(
       `*${title}*`,
       `🏛 ${org}`,
       `📍 ${locationLabel}`,
-      `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${eligibility}`,
+      `✅ ${uiOrTa === 'ta' ? 'தகுதி' : 'Eligibility'}: ${smartWordTrim(eligibility, 120)}`,
       `📅 ${uiOrTa === 'ta' ? 'கடைசி தேதி' : 'Last Date'}: ${deadline}`,
       `💰 ${uiOrTa === 'ta' ? 'கட்டணம்' : 'Fees'}: ${fees}`,
       '',
-      (opp.description.trim() || notSpecified).slice(0, 260),
+      smartWordTrim(fullDesc, 260),
       '',
       `🔗 ${applyLink}`,
       contactLine ? `📞 ${contactLine}` : '',
@@ -381,14 +423,14 @@ export function generateDeterministicContent(
   ].join(' • ');
 
   const websiteBlogArticle = [
-    `# ${title}`,
+    `# ${title} — ${locationLabel}`,
     '',
     `**${uiOrTa === 'ta' ? 'நிறுவனம்' : 'Organisation'}:** ${org}  `,
     `**${uiOrTa === 'ta' ? 'வகை' : 'Category'}:** ${categoryLabel}  `,
     `**${uiOrTa === 'ta' ? 'பகுதி' : 'Location'}:** ${locationLabel}`,
     '',
-    `## ${uiOrTa === 'ta' ? 'விவரங்கள்' : 'Overview'}`,
-    opp.description.trim() || notSpecified,
+    `## ${uiOrTa === 'ta' ? 'முழு விவரங்கள் மற்றும் அளவுகள்' : 'Overview & Full Specifications'}`,
+    fullDesc,
     '',
     `## ${uiOrTa === 'ta' ? 'தகுதி மற்றும் முக்கிய தேதிகள்' : 'Eligibility & Important Dates'}`,
     datesEligibilitySummary,
@@ -398,6 +440,7 @@ export function generateDeterministicContent(
     opp.additionalNotes.trim()
       ? `\n## ${uiOrTa === 'ta' ? 'கூடுதல் குறிப்புகள்' : 'Additional Notes'}\n${opp.additionalNotes.trim()}`
       : '',
+    `\n## ${uiOrTa === 'ta' ? 'தேடல் குறிச்சொற்கள் (SEO)' : 'Related Search Keywords (SEO)'}\n${seoKeywords.join(', ')}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -469,7 +512,7 @@ function mapAiPayloadToVersion(
       targetLang,
       'fb',
     ),
-    youtubeTitle: String(ai.youtube_title ?? base.youtubeTitle),
+    youtubeTitle: smartWordTrim(String(ai.youtube_title ?? base.youtubeTitle), 98),
     youtubeDescription: appendTelegramInvite(
       String(ai.youtube_description ?? base.youtubeDescription),
       targetLang,
@@ -484,7 +527,12 @@ function mapAiPayloadToVersion(
     datesEligibilitySummary: String(ai.dates_eligibility_summary ?? base.datesEligibilitySummary),
     callToAction: String(ai.call_to_action ?? base.callToAction),
     hashtags: Array.isArray(ai.hashtags) ? ai.hashtags.map(String) : base.hashtags,
-    seoKeywords: Array.isArray(ai.seo_keywords) ? ai.seo_keywords.map(String) : base.seoKeywords,
+    seoKeywords: Array.from(
+      new Set([
+        ...(Array.isArray(ai.seo_keywords) ? ai.seo_keywords.map(String) : []),
+        ...base.seoKeywords,
+      ].filter(Boolean)),
+    ).slice(0, 10),
     shortPosterText: String(ai.short_poster_text ?? base.shortPosterText),
     websiteBlogArticle: String(ai.website_blog_article ?? base.websiteBlogArticle),
     translationConfidence: confidence,
@@ -644,8 +692,18 @@ export async function parseRawOpportunityWithAi(
       },
     });
     if (!error && data?.data && typeof data.data === 'object') {
+      const rawObj = data.data as Record<string, unknown>;
+      const cleanedObj: Record<string, unknown> = {};
+      const placeholderRe = /^(?:not\s+mentioned|not\s+specified|not\s+available|n\/?a|none|nil|unknown|null|-)$/i;
+      for (const [k, v] of Object.entries(rawObj)) {
+        if (typeof v === 'string') {
+          cleanedObj[k] = placeholderRe.test(v.trim()) ? '' : v.trim();
+        } else {
+          cleanedObj[k] = v;
+        }
+      }
       return {
-        parsed: data.data as Partial<import('./documentExtractor').ParsedRawOpportunity>,
+        parsed: cleanedObj as Partial<import('./documentExtractor').ParsedRawOpportunity>,
         usedAi: true,
       };
     }
