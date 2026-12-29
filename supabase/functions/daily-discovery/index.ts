@@ -10,6 +10,10 @@ import {
   resolveProviderKeys,
   runStructuredAiTask,
 } from '../_shared/aiRouter.ts';
+import {
+  getStorageUsageSummary,
+  runStorageAndContentCleanup,
+} from '../_shared/retentionCleanup.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -203,6 +207,9 @@ Deno.serve(async (req) => {
 
   try {
     const reqBody = req.method === 'POST' ? ((await req.json().catch(() => ({}))) as {
+      action?: 'storage_status' | 'run_storage_cleanup';
+      retentionDays?: number;
+      quotaLimitGb?: number;
       triggerType?: 'scheduled_cron' | 'manual' | 'retry';
       force?: boolean;
       maxDrafts?: number;
@@ -252,16 +259,50 @@ Deno.serve(async (req) => {
       .eq('id', 'default')
       .maybeSingle();
 
+    if (reqBody.action === 'storage_status') {
+      const usage = await getStorageUsageSummary(serviceClient);
+      return new Response(
+        JSON.stringify({
+          usage,
+          lastCleanupAt: autoSettings?.last_cleanup_at ?? null,
+          lastCleanupSummary: autoSettings?.last_cleanup_summary ?? null,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (reqBody.action === 'run_storage_cleanup') {
+      const cleanup = await runStorageAndContentCleanup(serviceClient, {
+        retentionDays: reqBody.retentionDays,
+        quotaLimitGb: reqBody.quotaLimitGb,
+      });
+      const usage = await getStorageUsageSummary(serviceClient);
+      return new Response(
+        JSON.stringify({ cleanup, usage }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const storageAutoEnabled = autoSettings?.storage_auto_cleanup_enabled !== false;
+
     const isPaused = Boolean(autoSettings?.paused) || autoSettings?.daily_discovery_enabled === false;
     if (isPaused && !reqBody.force) {
+      let cleanupSummary = null;
+      if (triggerType === 'scheduled_cron' && storageAutoEnabled) {
+        try {
+          cleanupSummary = await runStorageAndContentCleanup(serviceClient);
+        } catch {
+          // Non-fatal
+        }
+      }
       await serviceClient.from('automation_logs').insert({
         workflow_name: 'daily_research',
         level: 'info',
         message: 'Daily discovery skipped because automation is paused or disabled in Automation Settings.',
-        metadata: { triggerType },
+        metadata: { triggerType, cleanupSummary },
       });
       return new Response(
-        JSON.stringify({ skipped: true, reason: 'Automation is paused or disabled.' }),
+        JSON.stringify({ skipped: true, reason: 'Automation is paused or disabled.', cleanupSummary }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -461,8 +502,17 @@ Deno.serve(async (req) => {
 
       await serviceClient.from('automation_settings').update({ last_scheduled_run_at: new Date().toISOString() }).eq('id', 'default');
 
+      let cleanupSummary = null;
+      if (storageAutoEnabled) {
+        try {
+          cleanupSummary = await runStorageAndContentCleanup(serviceClient);
+        } catch {
+          // Non-fatal
+        }
+      }
+
       return new Response(
-        JSON.stringify({ runId, status: 'no_new_topics', sourcesChecked, duplicatesSkipped }),
+        JSON.stringify({ runId, status: 'no_new_topics', sourcesChecked, duplicatesSkipped, cleanupSummary }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
@@ -763,6 +813,15 @@ Verified Page Excerpt: ${evidence.excerpt}`;
       metadata: { runId, sourcesChecked, candidatesFound: ranked.length, draftsCreated, providerUsed },
     });
 
+    let cleanupSummary = null;
+    if (storageAutoEnabled) {
+      try {
+        cleanupSummary = await runStorageAndContentCleanup(serviceClient);
+      } catch {
+        // Non-fatal
+      }
+    }
+
     return new Response(
       JSON.stringify({
         runId,
@@ -774,6 +833,7 @@ Verified Page Excerpt: ${evidence.excerpt}`;
         draftsCreated,
         duplicatesSkipped,
         providerUsed,
+        cleanupSummary,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );

@@ -13,6 +13,8 @@ import type {
   ResearchRun,
   ResearchSource,
   SocialPlatform,
+  StorageCleanupSummary,
+  StorageUsageSnapshot,
 } from '../types/studio';
 
 export const DEFAULT_AI_PROVIDER_SETTINGS: AiProviderSettings = {
@@ -47,6 +49,11 @@ export const DEFAULT_AUTOMATION_SETTINGS: AutomationSettings = {
   autoGenerateVideoScripts: false,
   notifyOnCompletion: true,
   notifyOnFailure: true,
+  retentionDays: 30,
+  storageQuotaLimitGb: 4.5,
+  storageAutoCleanupEnabled: true,
+  lastCleanupAt: null,
+  lastCleanupSummary: null,
   lastScheduledRunAt: null,
   updatedAt: new Date().toISOString(),
 };
@@ -88,6 +95,11 @@ function mapAutomationSettingsFromRow(r: Record<string, unknown>): AutomationSet
     autoGenerateVideoScripts: Boolean(r.auto_generate_video_scripts ?? false),
     notifyOnCompletion: Boolean(r.notify_on_completion ?? true),
     notifyOnFailure: Boolean(r.notify_on_failure ?? true),
+    retentionDays: Number(r.retention_days ?? 30),
+    storageQuotaLimitGb: Number(r.storage_quota_limit_gb ?? 4.5),
+    storageAutoCleanupEnabled: Boolean(r.storage_auto_cleanup_enabled ?? true),
+    lastCleanupAt: (r.last_cleanup_at as string | null) ?? null,
+    lastCleanupSummary: (r.last_cleanup_summary as StorageCleanupSummary | null) ?? null,
     lastScheduledRunAt: (r.last_scheduled_run_at as string | null) ?? null,
     updatedAt: String(r.updated_at ?? new Date().toISOString()),
   };
@@ -307,7 +319,7 @@ export const automationService = {
   async saveAutomationSettings(settings: AutomationSettings, mode: AuthMode, userId?: string): Promise<void> {
     await offlineDb.saveAutomationSettings(settings);
     if (mode === 'supabase' && supabase && navigator.onLine) {
-      await supabase.from('automation_settings').upsert({
+      const baseRow = {
         id: 'default',
         daily_discovery_enabled: settings.dailyDiscoveryEnabled,
         paused: settings.paused,
@@ -322,7 +334,17 @@ export const automationService = {
         notify_on_failure: settings.notifyOnFailure,
         updated_by: userId ?? null,
         updated_at: new Date().toISOString(),
+      };
+      const extendedRes = await supabase.from('automation_settings').upsert({
+        ...baseRow,
+        retention_days: settings.retentionDays ?? 30,
+        storage_quota_limit_gb: settings.storageQuotaLimitGb ?? 4.5,
+        storage_auto_cleanup_enabled: settings.storageAutoCleanupEnabled !== false,
       });
+      if (extendedRes.error) {
+        // Fallback safely if the retention SQL migration hasn't been executed yet
+        await supabase.from('automation_settings').upsert(baseRow);
+      }
     }
   },
 
@@ -401,6 +423,44 @@ export const automationService = {
     if (error) throw new Error(await extractEdgeError(error));
     if (data?.error) throw new Error(data.message || data.error);
     return (data ?? {}) as Record<string, unknown>;
+  },
+
+  async fetchStorageUsageStatus(): Promise<{
+    usage: StorageUsageSnapshot;
+    lastCleanupAt?: string | null;
+    lastCleanupSummary?: StorageCleanupSummary | null;
+  } | null> {
+    if (!supabase || !navigator.onLine) return null;
+    const { data, error } = await supabase.functions.invoke('daily-discovery', {
+      body: { action: 'storage_status' },
+    });
+    if (error || !data || data.error) return null;
+    return data as {
+      usage: StorageUsageSnapshot;
+      lastCleanupAt?: string | null;
+      lastCleanupSummary?: StorageCleanupSummary | null;
+    };
+  },
+
+  async runStorageCleanupNow(opts?: {
+    retentionDays?: number;
+    quotaLimitGb?: number;
+  }): Promise<{ cleanup: StorageCleanupSummary; usage: StorageUsageSnapshot }> {
+    const days = Math.max(1, opts?.retentionDays ?? 30);
+    await offlineDb.pruneExpiredLocalRecords(days);
+    if (!supabase || !navigator.onLine) {
+      throw new Error('Cloud cleanup requires an active internet connection. Local IndexedDB cache was pruned.');
+    }
+    const { data, error } = await supabase.functions.invoke('daily-discovery', {
+      body: {
+        action: 'run_storage_cleanup',
+        retentionDays: opts?.retentionDays,
+        quotaLimitGb: opts?.quotaLimitGb,
+      },
+    });
+    if (error) throw new Error(await extractEdgeError(error));
+    if (data?.error) throw new Error(data.message || data.error);
+    return data as { cleanup: StorageCleanupSummary; usage: StorageUsageSnapshot };
   },
 
   async extractImageWithVision(imageDataUrl: string): Promise<{

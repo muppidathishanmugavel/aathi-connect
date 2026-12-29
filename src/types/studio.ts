@@ -466,6 +466,36 @@ export interface ResearchEvidence {
   checkedAt: string;
 }
 
+export interface StorageCleanupSummary {
+  retentionDays: number;
+  quotaLimitGb: number;
+  beforeBytes: number;
+  afterBytes: number;
+  freedBytes: number;
+  freedMb: number;
+  deletedStorageFiles: number;
+  deletedOpportunities: number;
+  deletedPosters: number;
+  deletedVideos: number;
+  deletedPodcasts: number;
+  deletedLogsAndRuns: number;
+  quotaTriggered: boolean;
+  ranAt: string;
+}
+
+export interface StorageUsageSnapshot {
+  totalBytes: number;
+  totalMb: number;
+  totalGb: number;
+  objectCount: number;
+  generatedPostersBytes: number;
+  opportunityAssetsBytes: number;
+  quotaLimitGb: number;
+  quotaPct: number;
+  retentionDays: number;
+  autoCleanupEnabled: boolean;
+}
+
 export interface AutomationSettings {
   id: string;
   dailyDiscoveryEnabled: boolean;
@@ -479,6 +509,11 @@ export interface AutomationSettings {
   autoGenerateVideoScripts: boolean;
   notifyOnCompletion: boolean;
   notifyOnFailure: boolean;
+  retentionDays?: number;
+  storageQuotaLimitGb?: number;
+  storageAutoCleanupEnabled?: boolean;
+  lastCleanupAt?: string | null;
+  lastCleanupSummary?: StorageCleanupSummary | null;
   lastScheduledRunAt?: string | null;
   updatedAt: string;
 }

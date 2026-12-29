@@ -266,6 +266,12 @@ export function App() {
 
       setPodcastProjects(podcastBundle.projects);
       setPodcastVoiceSettings(podcastBundle.voiceSettings);
+
+      if (autoBundle.automationSettings.storageAutoCleanupEnabled !== false) {
+        void offlineDb.pruneExpiredLocalRecords(
+          autoBundle.automationSettings.retentionDays ?? 30,
+        );
+      }
     });
     return () => {
       cancelled = true;

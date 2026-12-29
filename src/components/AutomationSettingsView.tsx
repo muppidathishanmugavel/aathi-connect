@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
   Clock,
   Cloud,
+  HardDrive,
   PauseCircle,
   PlayCircle,
+  Trash2,
 } from 'lucide-react';
 import { CORE_LANGUAGE_CODES, CORE_LANGUAGES } from '../data/indianLanguages';
+import { automationService } from '../lib/automationService';
 import {
   emitStudioNotification,
   getNotificationPermission,
   requestBrowserNotificationPermission,
 } from '../lib/notifications';
-import type { AuthMode, AutomationSettings, LanguageCode } from '../types/studio';
+import type {
+  AuthMode,
+  AutomationSettings,
+  LanguageCode,
+  StorageCleanupSummary,
+  StorageUsageSnapshot,
+} from '../types/studio';
 
 interface AutomationSettingsViewProps {
   authMode: AuthMode;
@@ -32,6 +41,46 @@ export const AutomationSettingsView: React.FC<AutomationSettingsViewProps> = ({
   const [notifPerm, setNotifPerm] = useState(getNotificationPermission());
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageSnapshot | null>(null);
+  const [lastCleanup, setLastCleanup] = useState<StorageCleanupSummary | null>(
+    automationSettings.lastCleanupSummary ?? null,
+  );
+
+  useEffect(() => {
+    if (authMode !== 'supabase') return;
+    void automationService.fetchStorageUsageStatus().then((res) => {
+      if (!res) return;
+      setStorageUsage(res.usage);
+      if (res.lastCleanupSummary) setLastCleanup(res.lastCleanupSummary);
+    });
+  }, [authMode]);
+
+  async function handleRunCleanupNow() {
+    setCleanupBusy(true);
+    setNotice(null);
+    try {
+      const res = await automationService.runStorageCleanupNow({
+        retentionDays: form.retentionDays ?? 30,
+        quotaLimitGb: form.storageQuotaLimitGb ?? 4.5,
+      });
+      setStorageUsage(res.usage);
+      setLastCleanup(res.cleanup);
+      await onSaveAutomationSettings({
+        ...form,
+        lastCleanupAt: res.cleanup.ranAt,
+        lastCleanupSummary: res.cleanup,
+        updatedAt: new Date().toISOString(),
+      });
+      setNotice(
+        `Storage cleanup complete: freed ${res.cleanup.freedMb} MB (${res.cleanup.deletedStorageFiles} file(s), ${res.cleanup.deletedPosters} poster(s), ${res.cleanup.deletedVideos} video(s), ${res.cleanup.deletedPodcasts} podcast(s), ${res.cleanup.deletedOpportunities} old item(s)).`,
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Storage cleanup failed.');
+    } finally {
+      setCleanupBusy(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -245,6 +294,113 @@ export const AutomationSettingsView: React.FC<AutomationSettingsViewProps> = ({
           </button>
         </div>
       </form>
+
+      {/* 30-Day Content Retention & 4.5 GB Supabase Storage Guard */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-3">
+            <HardDrive className="w-5 h-5 text-teal-700" />
+            <div>
+              <h3 className="font-bold text-slate-900">
+                30-Day Auto-Cleanup & {form.storageQuotaLimitGb ?? 4.5} GB Supabase Storage Guard
+              </h3>
+              <p className="text-xs text-slate-500">
+                Automatically deletes saved posters, videos, podcasts, uploaded docs & old drafts after{' '}
+                <strong>{form.retentionDays ?? 30} days</strong>, and deletes oldest files first if storage reaches{' '}
+                <strong>{form.storageQuotaLimitGb ?? 4.5} GB</strong>. Runs daily in the cloud at 7:00 AM IST.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={cleanupBusy}
+            onClick={() => void handleRunCleanupNow()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            <Trash2 className="w-4 h-4" />
+            {cleanupBusy ? 'Cleaning Storage…' : 'Check Usage & Clean Now'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <label className="block text-xs font-medium text-slate-700">
+            Delete Saved Media & Content After (Days)
+            <input
+              type="number"
+              min={1}
+              max={365}
+              value={form.retentionDays ?? 30}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, retentionDays: Math.max(1, Number(e.target.value) || 30) }))
+              }
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block text-xs font-medium text-slate-700">
+            Delete Oldest Files When Storage Reaches (GB)
+            <input
+              type="number"
+              min={0.5}
+              max={50}
+              step={0.1}
+              value={form.storageQuotaLimitGb ?? 4.5}
+              onChange={(e) =>
+                setForm((p) => ({
+                  ...p,
+                  storageQuotaLimitGb: Math.max(0.5, Number(e.target.value) || 4.5),
+                }))
+              }
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-xs font-medium text-slate-700 self-end">
+            <input
+              type="checkbox"
+              checked={form.storageAutoCleanupEnabled !== false}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, storageAutoCleanupEnabled: e.target.checked }))
+              }
+              className="h-4 w-4 accent-teal-700"
+            />
+            Auto-run daily in Supabase Cloud
+          </label>
+        </div>
+
+        {storageUsage && (
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-xs">
+            <div className="flex items-center justify-between font-semibold text-slate-800">
+              <span>
+                Supabase Storage Used: {storageUsage.totalMb} MB ({storageUsage.totalGb} GB) /{' '}
+                {storageUsage.quotaLimitGb} GB
+              </span>
+              <span>
+                {storageUsage.quotaPct}% ({storageUsage.objectCount} file(s))
+              </span>
+            </div>
+            <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+              <div
+                style={{ width: `${Math.min(100, storageUsage.quotaPct)}%` }}
+                className={`h-full transition-all ${
+                  storageUsage.quotaPct >= 85
+                    ? 'bg-rose-600'
+                    : storageUsage.quotaPct >= 60
+                      ? 'bg-amber-500'
+                      : 'bg-teal-600'
+                }`}
+              />
+            </div>
+          </div>
+        )}
+
+        {lastCleanup && (
+          <p className="text-xs text-slate-600 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+            Last cleanup ({new Date(lastCleanup.ranAt).toLocaleString()}): freed{' '}
+            <strong>{lastCleanup.freedMb} MB</strong> • {lastCleanup.deletedStorageFiles} storage file(s),{' '}
+            {lastCleanup.deletedPosters} poster(s), {lastCleanup.deletedVideos} video(s),{' '}
+            {lastCleanup.deletedPodcasts} podcast(s), {lastCleanup.deletedOpportunities} old content item(s).
+          </p>
+        )}
+      </div>
 
       {/* Browser Push & In-App Notification Controls + Cloud Cron Summary */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

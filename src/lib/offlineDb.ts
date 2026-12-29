@@ -251,4 +251,43 @@ export const offlineDb = {
   async setActiveLocalSession(unlocked: boolean): Promise<void> {
     await setMeta('local_admin_unlocked', unlocked);
   },
+
+  async pruneExpiredLocalRecords(retentionDays = 30): Promise<number> {
+    const days = Math.max(1, retentionDays);
+    const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
+    const timestampedStores: StoreName[] = [
+      'opportunities',
+      'content_versions',
+      'posters',
+      'video_projects',
+      'podcast_projects',
+      'approvals',
+      'publishing_jobs',
+      'publishing_logs',
+      'policy_checks',
+      'research_runs',
+      'research_candidates',
+      'automation_logs',
+      'notification_logs',
+    ];
+    let removed = 0;
+    for (const storeName of timestampedStores) {
+      const items = await getAllFromStore<{
+        id: string;
+        updatedAt?: string;
+        createdAt?: string;
+        startedAt?: string;
+      }>(storeName);
+      for (const item of items) {
+        const ts = item.updatedAt ?? item.createdAt ?? item.startedAt;
+        if (!ts) continue;
+        const ms = Date.parse(ts);
+        if (!Number.isNaN(ms) && ms < cutoffMs) {
+          await deleteFromStore(storeName, item.id);
+          removed += 1;
+        }
+      }
+    }
+    return removed;
+  },
 };

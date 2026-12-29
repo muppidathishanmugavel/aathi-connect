@@ -151,3 +151,32 @@ test('AI Podcast Studio media engine supports all 5 output formats and SRT/VTT s
   assert.match(mediaCode, /square_clip:\s*\{\s*label:.*1080/);
   assert.match(mediaCode, /WEBVTT/);
 });
+
+test('30-day content retention & 4.5 GB Supabase storage quota guard are configured cleanly', () => {
+  const retentionSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20261229_storage_retention_cleanup.sql'),
+    'utf8',
+  );
+  const cleanupEdge = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/_shared/retentionCleanup.ts'),
+    'utf8',
+  );
+  const dailyEdge = fs.readFileSync(
+    path.join(ROOT, 'supabase/functions/daily-discovery/index.ts'),
+    'utf8',
+  );
+
+  assert.match(retentionSql, /retention_days INTEGER NOT NULL DEFAULT 30/i);
+  assert.match(retentionSql, /storage_quota_limit_gb NUMERIC\(5,2\) NOT NULL DEFAULT 4\.50/i);
+  assert.match(retentionSql, /get_supabase_storage_usage/i);
+  assert.match(retentionSql, /list_storage_objects_oldest_first/i);
+
+  assert.match(cleanupEdge, /DEFAULT_RETENTION_DAYS = 30/);
+  assert.match(cleanupEdge, /DEFAULT_STORAGE_QUOTA_GB = 4\.5/);
+  assert.match(cleanupEdge, /runStorageAndContentCleanup/);
+  assert.match(cleanupEdge, /targetWatermarkBytes/);
+
+  assert.match(dailyEdge, /runStorageAndContentCleanup/);
+  assert.match(dailyEdge, /storage_status/);
+  assert.match(dailyEdge, /run_storage_cleanup/);
+});
