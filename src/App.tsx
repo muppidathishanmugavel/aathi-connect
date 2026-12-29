@@ -18,8 +18,10 @@ import {
   Image as ImageIcon,
   Languages,
   LayoutDashboard,
+  LayoutTemplate,
   LogOut,
   MapPin,
+  Mic,
   Radar,
   Scale,
   SearchCheck,
@@ -27,6 +29,8 @@ import {
   Settings,
   Sparkles,
   Tv,
+  Users,
+  Video,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -45,6 +49,8 @@ import { HashtagExplorerView } from './components/HashtagExplorerView';
 import { LocationManagerView } from './components/LocationManagerView';
 import { OpportunityFormView } from './components/OpportunityFormView';
 import { PolicyComplianceView } from './components/PolicyComplianceView';
+import { PodcastCreatorEditorView } from './components/podcast/PodcastCreatorEditorView';
+import { PodcastSettingsAndLibraryView } from './components/podcast/PodcastSettingsAndLibraryView';
 import { PosterStudioView } from './components/PosterStudioView';
 import { PublishingCentreView } from './components/PublishingCentreView';
 import { SettingsRoadmapView } from './components/SettingsRoadmapView';
@@ -60,6 +66,7 @@ import {
 import { generateContentWithFallback } from './lib/contentGenerator';
 import { emitStudioNotification } from './lib/notifications';
 import { offlineDb } from './lib/offlineDb';
+import { DEFAULT_PODCAST_VOICE_SETTINGS, podcastService } from './lib/podcastService';
 import { createDefaultPosterProject } from './lib/posterEngine';
 import {
   DEFAULT_POLICY_REFERENCES,
@@ -67,6 +74,7 @@ import {
   storageService,
 } from './lib/storageService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import type { PodcastProject, PodcastVoiceSettings } from './types/podcast';
 import type {
   AiProviderSettings,
   ApprovalRecord,
@@ -118,7 +126,16 @@ export type ActiveTab =
   | 'library'
   | 'error_logs'
   | 'policy'
-  | 'settings';
+  | 'settings'
+  | 'podcast_create'
+  | 'podcast_single'
+  | 'podcast_two'
+  | 'podcast_library'
+  | 'podcast_voices'
+  | 'podcast_video_settings'
+  | 'podcast_languages'
+  | 'podcast_templates'
+  | 'podcast_history';
 
 function pickStyleForCategory(category: OpportunityCategory): PosterDesignStyle {
   switch (category) {
@@ -188,6 +205,12 @@ export function App() {
 
   const [editingOpportunity, setEditingOpportunity] = useState<Opportunity | undefined>(undefined);
   const [selectedOppId, setSelectedOppId] = useState<string | undefined>(undefined);
+  const [podcastProjects, setPodcastProjects] = useState<PodcastProject[]>([]);
+  const [activePodcastId, setActivePodcastId] = useState<string | undefined>(undefined);
+  const [podcastVoiceSettings, setPodcastVoiceSettings] = useState<PodcastVoiceSettings>(
+    DEFAULT_PODCAST_VOICE_SETTINGS,
+  );
+  const [podcastTemplatePreset, setPodcastTemplatePreset] = useState<Partial<PodcastProject> | null>(null);
   const [posterInitialLang, setPosterInitialLang] = useState<LanguageCode>('en');
   const [globalNotice, setGlobalNotice] = useState<string | null>(null);
 
@@ -216,7 +239,8 @@ export function App() {
     Promise.all([
       storageService.loadAll(session.mode, isOnline),
       automationService.loadAutomationBundle(session.mode),
-    ]).then(([res, autoBundle]) => {
+      podcastService.loadPodcastData(session.mode),
+    ]).then(([res, autoBundle, podcastBundle]) => {
       if (cancelled) return;
       setOpportunities(res.opportunities);
       setContentVersions(res.contentVersions);
@@ -239,6 +263,9 @@ export function App() {
       setResearchEvidence(autoBundle.evidence);
       setAutomationLogs(autoBundle.logs);
       setNotifications(autoBundle.notifications);
+
+      setPodcastProjects(podcastBundle.projects);
+      setPodcastVoiceSettings(podcastBundle.voiceSettings);
     });
     return () => {
       cancelled = true;
@@ -581,6 +608,151 @@ export function App() {
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   }
 
+  async function handleSavePodcastProject(proj: PodcastProject) {
+    if (!session) return;
+    await podcastService.saveProject(proj, session.mode, session.userId);
+    setPodcastProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+    setActivePodcastId(proj.id);
+  }
+
+  async function handleDeletePodcastProject(id: string) {
+    if (!session) return;
+    await podcastService.deleteProject(id, session.mode);
+    setPodcastProjects((prev) => prev.filter((p) => p.id !== id));
+    if (activePodcastId === id) setActivePodcastId(undefined);
+  }
+
+  async function handleSavePodcastVoiceSettings(next: PodcastVoiceSettings) {
+    if (!session) return;
+    await podcastService.saveVoiceSettings(next, session.mode, session.userId);
+    setPodcastVoiceSettings(next);
+  }
+
+  async function handleSendPodcastToPublishingMatrix(params: {
+    project: PodcastProject;
+    languageCode: LanguageCode;
+    videoStoragePath?: string;
+  }) {
+    if (!session) return;
+    const p = params.project;
+    const now = new Date().toISOString();
+    let targetOppId = p.opportunityId;
+
+    if (!targetOppId) {
+      targetOppId = crypto.randomUUID();
+      const createdOpp: Opportunity = {
+        id: targetOppId,
+        title: p.podcastTitle || p.announcementTitle || 'AI Podcast Episode',
+        category: (p.category as OpportunityCategory) || 'government_scheme',
+        organisationName: 'Aathi Connect AI Podcast Studio',
+        sourceUrl: p.sourceUrl || '',
+        applicationUrl: p.applicationUrl || '',
+        description: p.fullInformation || p.youtubeDescription || p.podcastTitle,
+        eligibility: p.importantInfo || '',
+        ageLimit: '',
+        qualification: '',
+        locationScope: 'state',
+        selectedStateCode: 'IN-TN',
+        locationDetails: p.locationLabel || 'India',
+        importantDates: p.deadline || '',
+        applicationDeadline: p.deadline || '',
+        contactPerson: '',
+        contactMobile: p.contactDetails || '',
+        contactEmail: '',
+        fees: '',
+        benefits: '',
+        requiredDocuments: '',
+        additionalNotes: '',
+        sourceLanguage: params.languageCode,
+        writingStyle: 'professional',
+        targetLanguages: p.selectedLanguages.length ? p.selectedLanguages : [params.languageCode],
+        documents: [],
+        missingFields: [],
+        verifiedFactsConfirmed: false,
+        workflowStatus: 'awaiting_approval',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await storageService.saveOpportunity(createdOpp, session.mode, session.userId);
+      setOpportunities((prev) => [createdOpp, ...prev]);
+
+      const ver: ContentVersion = {
+        id: crypto.randomUUID(),
+        opportunityId: targetOppId,
+        languageCode: params.languageCode,
+        locationLabel: p.locationLabel || 'India',
+        generationMode: 'ai',
+        writingStyle: 'professional',
+        shortHeadline: (p.youtubeTitle || p.podcastTitle).slice(0, 120),
+        detailedPost: p.youtubeDescription || p.fullInformation,
+        instagramCaption: p.instagramCaption || p.youtubeDescription,
+        facebookDescription: p.facebookCaption || p.youtubeDescription,
+        youtubeTitle: (p.youtubeTitle || p.podcastTitle).slice(0, 96),
+        youtubeDescription: p.youtubeDescription || p.fullInformation,
+        whatsappMessage: `${p.podcastTitle}\n${p.applicationUrl || p.sourceUrl}`,
+        telegramMessage: `${p.podcastTitle}\n${p.applicationUrl || p.sourceUrl}`,
+        datesEligibilitySummary: p.deadline || p.importantInfo || '',
+        callToAction: p.callToAction || p.applicationUrl || '',
+        hashtags: p.hashtags,
+        seoKeywords: p.seoKeywords,
+        shortPosterText: p.podcastTitle,
+        websiteBlogArticle: p.youtubeDescription || p.fullInformation,
+        translationConfidence: 'needs_review',
+        qualityWarning: 'Created from AI Podcast Studio — review & approve before publishing.',
+        status: 'awaiting_approval',
+        manuallyReviewed: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await storageService.saveContentVersion(ver, session.mode);
+      setContentVersions((prev) => [ver, ...prev]);
+      await handleSavePodcastProject({ ...p, opportunityId: targetOppId });
+    }
+
+    if (params.videoStoragePath) {
+      const vid: VideoProject = {
+        id: crypto.randomUUID(),
+        opportunityId: targetOppId,
+        mode: 'ai_podcast',
+        languageCode: params.languageCode,
+        scriptText: p.dialogues.map((d) => `${d.speakerName}: ${d.dialogueText}`).join('\n'),
+        disclosesAiMedia: p.disclosesAiMedia,
+        slideDurationSec: 4,
+        backgroundColor: p.thumbnail.bgColor,
+        exportStoragePath: params.videoStoragePath,
+        status: 'uploaded_cloud',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await storageService.saveVideoProject(vid, session.mode);
+      setVideoProjects((prev) => [vid, ...prev]);
+    }
+
+    const ytDedupe = `${targetOppId}:youtube:${p.locationLabel || 'India'}:${params.languageCode}:video:podcast:${p.id}`;
+    if (!publishingJobs.some((j) => j.dedupeKey === ytDedupe)) {
+      const ytAcc = socialAccounts.find((a) => a.platform === 'youtube' && a.isActive !== false);
+      const job: PublishingJob = {
+        id: crypto.randomUUID(),
+        opportunityId: targetOppId,
+        socialAccountId: ytAcc?.id,
+        platform: 'youtube',
+        locationLabel: p.locationLabel || 'India',
+        languageCode: params.languageCode,
+        formatType: 'video',
+        dedupeKey: ytDedupe,
+        status: 'pending',
+        youtubeVisibility: 'public',
+        createdAt: now,
+        updatedAt: now,
+      };
+      await storageService.savePublishingJob(job, session.mode);
+      setPublishingJobs((prev) => [job, ...prev]);
+    }
+
+    setSelectedOppId(targetOppId);
+    setActiveTab('publishing');
+  }
+
   if (!session) {
     return (
       <AuthGate
@@ -599,6 +771,7 @@ export function App() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
+    group?: 'podcast';
   }[] = [
     { id: 'dashboard', label: uiLang === 'ta' ? '1. முகப்பு' : 'Overview', icon: LayoutDashboard },
     { id: 'create', label: uiLang === 'ta' ? '2. என் தகவல்' : 'Submit My Content', icon: FilePlus2 },
@@ -610,6 +783,17 @@ export function App() {
     { id: 'videos', label: 'Video Generator', icon: Film },
     { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
     { id: 'locations', label: copy.nav.locations, icon: MapPin },
+    // AI PODCAST STUDIO (All 9 Requested Sections)
+    { id: 'podcast_create', label: 'Create Podcast', icon: Sparkles, group: 'podcast' },
+    { id: 'podcast_single', label: 'Single Presenter', icon: Mic, group: 'podcast' },
+    { id: 'podcast_two', label: 'Two Presenters', icon: Users, group: 'podcast' },
+    { id: 'podcast_library', label: 'Podcast Library', icon: FolderKanban, group: 'podcast' },
+    { id: 'podcast_voices', label: 'Voice Settings', icon: Mic, group: 'podcast' },
+    { id: 'podcast_video_settings', label: 'Video Settings', icon: Video, group: 'podcast' },
+    { id: 'podcast_languages', label: 'Language Settings', icon: Languages, group: 'podcast' },
+    { id: 'podcast_templates', label: 'Podcast Templates', icon: LayoutTemplate, group: 'podcast' },
+    { id: 'podcast_history', label: 'Generation History', icon: Clock, group: 'podcast' },
+    // Social, Approval, Automation & Observability
     { id: 'youtube_channels', label: 'YouTube Channels', icon: Tv },
     { id: 'facebook_pages', label: 'Facebook Pages', icon: Globe },
     { id: 'instagram_accounts', label: 'Instagram Accounts', icon: Camera },
@@ -645,31 +829,44 @@ export function App() {
         </div>
 
         <nav className="flex-1 p-2.5 space-y-0.5 overflow-y-auto">
-          {navItems.map((item) => {
+          {navItems.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const showPodcastHeader =
+              item.group === 'podcast' && navItems[idx - 1]?.group !== 'podcast';
+            const showEndPodcastDivider =
+              item.group !== 'podcast' && navItems[idx - 1]?.group === 'podcast';
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (item.id === 'create') setEditingOpportunity(undefined);
-                  setActiveTab(item.id);
-                }}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                  active
-                    ? 'bg-teal-700 text-white shadow-sm'
-                    : 'text-teal-100/80 hover:bg-teal-900/70 hover:text-white'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="truncate flex-1 text-left">{item.label}</span>
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950">
-                    {item.badge}
-                  </span>
+              <React.Fragment key={item.id}>
+                {showPodcastHeader && (
+                  <div className="pt-3 pb-1 px-3 text-[10px] font-extrabold uppercase tracking-wider text-amber-300 border-t border-teal-900 mt-2">
+                    AI PODCAST STUDIO
+                  </div>
                 )}
-              </button>
+                {showEndPodcastDivider && (
+                  <div className="border-t border-teal-900 my-2" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (item.id === 'create') setEditingOpportunity(undefined);
+                    setActiveTab(item.id);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    active
+                      ? 'bg-teal-700 text-white shadow-sm'
+                      : 'text-teal-100/80 hover:bg-teal-900/70 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate flex-1 text-left">{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>
@@ -1083,6 +1280,66 @@ export function App() {
                 setActiveTab('poster');
               }}
               onDeleteOpportunity={handleDeleteOpportunity}
+            />
+          )}
+
+          {(activeTab === 'podcast_create' ||
+            activeTab === 'podcast_single' ||
+            activeTab === 'podcast_two') && (
+            <PodcastCreatorEditorView
+              key={`${activeTab}-${activePodcastId ?? 'new'}-${podcastTemplatePreset?.durationPreset ?? 'default'}`}
+              initialFormatLock={
+                activeTab === 'podcast_single'
+                  ? 'single_presenter'
+                  : activeTab === 'podcast_two'
+                    ? 'two_presenter'
+                    : podcastTemplatePreset?.format
+              }
+              initialPreset={podcastTemplatePreset}
+              opportunities={opportunities}
+              projects={podcastProjects}
+              activeProjectId={activePodcastId}
+              voiceSettings={podcastVoiceSettings}
+              isOnline={isOnline}
+              onSelectProject={(id) => setActivePodcastId(id)}
+              onSaveProject={handleSavePodcastProject}
+              onSendToPublishingMatrix={handleSendPodcastToPublishingMatrix}
+            />
+          )}
+
+          {(activeTab === 'podcast_library' ||
+            activeTab === 'podcast_voices' ||
+            activeTab === 'podcast_video_settings' ||
+            activeTab === 'podcast_languages' ||
+            activeTab === 'podcast_templates' ||
+            activeTab === 'podcast_history') && (
+            <PodcastSettingsAndLibraryView
+              section={activeTab}
+              projects={podcastProjects}
+              activeProject={
+                podcastProjects.find((p) => p.id === activePodcastId) ?? podcastProjects[0]
+              }
+              voiceSettings={podcastVoiceSettings}
+              isOnline={isOnline}
+              onOpenProject={(id) => {
+                setActivePodcastId(id);
+                setActiveTab('podcast_create');
+              }}
+              onSaveProject={handleSavePodcastProject}
+              onDeleteProject={handleDeletePodcastProject}
+              onSaveVoiceSettings={handleSavePodcastVoiceSettings}
+              onApplyTemplateToCreator={(preset) => {
+                setPodcastTemplatePreset(preset);
+                setActivePodcastId(undefined);
+                setActiveTab('podcast_create');
+              }}
+              onQueueForPublishing={(proj) =>
+                handleSendPodcastToPublishingMatrix({
+                  project: proj,
+                  languageCode: proj.primaryLanguage,
+                  videoStoragePath: proj.videoStoragePath,
+                })
+              }
             />
           )}
 

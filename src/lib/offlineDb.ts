@@ -1,3 +1,4 @@
+import type { PodcastProject, PodcastVoiceSettings } from '../types/podcast';
 import type {
   AiProviderSettings,
   ApprovalRecord,
@@ -19,7 +20,7 @@ import type {
 } from '../types/studio';
 
 const DB_NAME = 'aathi-connect-studio-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const STORES = [
   'opportunities',
@@ -30,6 +31,7 @@ const STORES = [
   'publishing_jobs',
   'publishing_logs',
   'video_projects',
+  'podcast_projects',
   'platform_policies',
   'policy_checks',
   'research_runs',
@@ -158,6 +160,17 @@ export const offlineDb = {
   savePlatformPolicy: (item: PlatformPolicyRef) => putInStore('platform_policies', item),
   listPolicyChecks: () => getAllFromStore<PolicyCheckRecord>('policy_checks'),
   savePolicyCheck: (item: PolicyCheckRecord) => putInStore('policy_checks', item),
+
+  // Podcast Studio
+  listPodcastProjects: () => getAllFromStore<PodcastProject>('podcast_projects'),
+  savePodcastProject: (item: PodcastProject) => putInStore('podcast_projects', item),
+  deletePodcastProject: (id: string) => deleteFromStore('podcast_projects', id),
+  async getPodcastVoiceSettings(): Promise<PodcastVoiceSettings | null> {
+    return getMeta<PodcastVoiceSettings>('podcast_voice_settings');
+  },
+  async savePodcastVoiceSettings(value: PodcastVoiceSettings): Promise<void> {
+    await setMeta('podcast_voice_settings', value);
+  },
 
   // Automation, Daily Discovery & Notifications
   listResearchRuns: () => getAllFromStore<ResearchRun>('research_runs'),

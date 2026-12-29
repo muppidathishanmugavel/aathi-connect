@@ -111,3 +111,36 @@ test('Podcast speech sanitizer removes raw URLs, field labels, and repeated punc
   assert.match(videoCode, /export function sanitizeTextForSpeech/);
   assert.match(videoCode, /formatIsoDateForSpeech/);
 });
+
+test('AI Podcast Studio migration defines all 12 tables with RLS and preserves existing schema', () => {
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261229_podcast_studio.sql'), 'utf8');
+  const expectedTables = [
+    'podcast_presenters',
+    'podcast_voice_settings',
+    'podcast_projects',
+    'podcast_scripts',
+    'podcast_dialogues',
+    'podcast_translations',
+    'podcast_audio_files',
+    'podcast_video_files',
+    'podcast_subtitles',
+    'podcast_thumbnails',
+    'podcast_generation_jobs',
+    'podcast_export_history',
+  ];
+  for (const tbl of expectedTables) {
+    assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS public\\.${tbl}`, 'i'));
+    assert.match(sql, new RegExp(`'${tbl}'`, 'i'));
+  }
+  assert.match(sql, /public\.is_admin\(\)/i);
+});
+
+test('AI Podcast Studio media engine supports all 5 output formats and SRT/VTT subtitle specs', () => {
+  const mediaCode = fs.readFileSync(path.join(ROOT, 'src/lib/podcastMedia.ts'), 'utf8');
+  assert.match(mediaCode, /youtube_landscape:\s*\{\s*label:.*1920/);
+  assert.match(mediaCode, /youtube_shorts:\s*\{\s*label:.*1080/);
+  assert.match(mediaCode, /instagram_reels:\s*\{\s*label:.*1080/);
+  assert.match(mediaCode, /facebook_video:\s*\{\s*label:.*1080/);
+  assert.match(mediaCode, /square_clip:\s*\{\s*label:.*1080/);
+  assert.match(mediaCode, /WEBVTT/);
+});

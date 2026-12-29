@@ -8,3 +8,6 @@ verify_jwt = false
 
 [functions.daily-discovery]
 verify_jwt = false
+
+[functions.podcast-studio]
+verify_jwt = false
