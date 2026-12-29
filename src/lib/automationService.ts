@@ -418,6 +418,30 @@ export const automationService = {
     return data as { provider: string; data: Record<string, unknown> };
   },
 
+  async extractFromSuppliedUrl(referenceUrl: string): Promise<{
+    fetchedUrl: string;
+    pageTitle: string;
+    rawExtractedText: string;
+    provider: string;
+    data: Record<string, unknown>;
+  }> {
+    if (!supabase || !navigator.onLine) {
+      throw new Error('Fetching a website link requires an internet connection and Supabase session.');
+    }
+    const { data, error } = await supabase.functions.invoke('generate-content', {
+      body: { mode: 'extract_url', referenceUrl },
+    });
+    if (error) throw new Error(await extractEdgeError(error));
+    if (data?.error) throw new Error(data.message || data.error);
+    return data as {
+      fetchedUrl: string;
+      pageTitle: string;
+      rawExtractedText: string;
+      provider: string;
+      data: Record<string, unknown>;
+    };
+  },
+
   async saveResearchSource(source: ResearchSource, mode: AuthMode): Promise<void> {
     if (mode === 'supabase' && supabase && navigator.onLine) {
       await supabase.from('research_sources').upsert({

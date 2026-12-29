@@ -49,6 +49,7 @@ interface GenerateRequest {
     | 'generate'
     | 'translate'
     | 'parse_raw'
+    | 'extract_url'
     | 'podcast'
     | 'vision_extract'
     | 'recommend_hashtags'
@@ -59,6 +60,7 @@ interface GenerateRequest {
   opportunity?: Record<string, unknown>;
   sourceContent?: Record<string, unknown>;
   rawText?: string;
+  referenceUrl?: string;
   imageDataUrl?: string;
   customTranscript?: string;
   podcastFormat?: 'two_host' | 'solo';
@@ -385,6 +387,200 @@ Deno.serve(async (req) => {
     const locationLabel = body.locationLabel ?? 'India';
     const settings = await loadAiSettings(serviceClient);
     const keys = await resolveProviderKeys(serviceClient);
+
+    // ------------------------------------------------------------------------
+    // Mode: Extract Details from Explicit Admin-Supplied Reference URL
+    // ------------------------------------------------------------------------
+    if (mode === 'extract_url') {
+      const inputUrl = (body.referenceUrl ?? '').trim();
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(inputUrl);
+      } catch {
+        return new Response(
+          JSON.stringify({ error: 'INVALID_URL', message: 'Enter a valid http:// or https:// URL.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        return new Response(
+          JSON.stringify({ error: 'INVALID_URL_SCHEME', message: 'Only http/https URLs are supported.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const host = parsedUrl.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
+      ) {
+        return new Response(
+          JSON.stringify({ error: 'PRIVATE_URL_BLOCKED', message: 'Private or local network URLs cannot be fetched.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      // If public Google Doc, fetch official plain-text export directly
+      let fetchTarget = parsedUrl.toString();
+      const gdocMatch = fetchTarget.match(/^https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i);
+      if (gdocMatch) {
+        fetchTarget = `https://docs.google.com/document/d/${gdocMatch[1]}/export?format=txt`;
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      let rawResponseText = '';
+      let contentType = '';
+      let status = 0;
+      let finalUrl = fetchTarget;
+      try {
+        const pageRes = await fetch(fetchTarget, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'AathiConnectStudio-AdminReference/1.0 (+https://aathi-connect.vercel.app)',
+            Accept: 'text/html, text/plain, application/xhtml+xml;q=0.9',
+          },
+        });
+        status = pageRes.status;
+        finalUrl = pageRes.url || fetchTarget;
+        contentType = (pageRes.headers.get('content-type') || '').toLowerCase();
+        rawResponseText = await pageRes.text();
+      } catch (err) {
+        return new Response(
+          JSON.stringify({
+            error: 'URL_FETCH_FAILED',
+            message: `Could not reach ${inputUrl}: ${err instanceof Error ? err.message : 'Network error'}`,
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (status === 401 || status === 403 || /accounts\.google\.com/i.test(finalUrl)) {
+        return new Response(
+          JSON.stringify({
+            error: 'URL_ACCESS_DENIED',
+            message: `The target page returned HTTP ${status || 403} or requires login. Copy-paste the text or upload the PDF/screenshot instead.`,
+          }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (status >= 400) {
+        return new Response(
+          JSON.stringify({
+            error: 'URL_HTTP_ERROR',
+            message: `Target URL returned HTTP ${status}.`,
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (contentType.includes('application/pdf')) {
+        return new Response(
+          JSON.stringify({
+            error: 'PDF_URL_UNSUPPORTED_DIRECTLY',
+            message: 'This link points directly to a PDF file. Download the PDF and upload it in Section 3 (PDF Upload) for full text extraction.',
+          }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const lowerRaw = rawResponseText.slice(0, 16000).toLowerCase();
+      if (
+        /cf-turnstile|g-recaptcha|hcaptcha|verify you are human|captcha-delivery|attention required! \| cloudflare/.test(
+          lowerRaw,
+        )
+      ) {
+        return new Response(
+          JSON.stringify({
+            error: 'CAPTCHA_OR_BOT_CHECK',
+            message: 'This page is protected by a CAPTCHA / anti-bot gate and cannot be automatically read. Please copy-paste the text or upload a PDF/screenshot.',
+          }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      let pageTitle = '';
+      let extractedPageText = '';
+      if (contentType.includes('text/plain') && !rawResponseText.trimStart().startsWith('<')) {
+        extractedPageText = rawResponseText.slice(0, 8000).trim();
+      } else {
+        pageTitle = (rawResponseText.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const metaDesc =
+          rawResponseText.match(/name=["']description["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
+          rawResponseText.match(/property=["']og:description["'][^>]*content=["']([^"']+)["']/i)?.[1] ??
+          '';
+        const bodyOnly = rawResponseText
+          .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<noscript\b[\s\S]*?<\/noscript>/gi, ' ')
+          .replace(/<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
+          .replace(/<\/(p|div|li|h[1-6]|tr|br)>/gi, '\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&nbsp;/gi, ' ')
+          .replace(/&amp;/gi, '&')
+          .replace(/&lt;/gi, '<')
+          .replace(/&gt;/gi, '>')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#39;/gi, "'")
+          .replace(/[ \t]+/g, ' ')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+        extractedPageText = [pageTitle ? `Page Title: ${pageTitle}` : '', metaDesc ? `Summary: ${metaDesc}` : '', bodyOnly]
+          .filter(Boolean)
+          .join('\n\n')
+          .slice(0, 8000);
+      }
+
+      if (extractedPageText.length < 40) {
+        return new Response(
+          JSON.stringify({
+            error: 'EMPTY_PAGE_TEXT',
+            message: 'Very little readable text was found (the site may render strictly via client JavaScript). Please copy-paste the visible text from the page.',
+          }),
+          { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const urlPrompt = `STRICT FACTUAL EXTRACTION RULES:
+1. Extract ONLY facts explicitly present in the fetched page content below. NEVER guess or invent missing dates, fees, eligibility, URLs, or phone numbers — return "" (empty string) for anything absent.
+2. Preserve URLs, dates, fees, mobile numbers, and official organisation names verbatim. Use "${inputUrl}" as sourceUrl (or keep a clearly stated official link from the text if different).
+3. Return STRICT JSON with exact keys:
+   title, organisationName, category (one of "government_scheme"|"internship_apprenticeship"|"job_recruitment"|"free_course_training"|"skill_development"|"scholarship_education"|"youth_programme_event"|"career_guidance"|"public_awareness"), description (clean detailed factual overview), sourceUrl, applicationUrl, eligibility, qualification, ageLimit, fees, importantDates, applicationDeadline ("YYYY-MM-DD" or ""), benefits, requiredDocuments, contactPerson, contactMobile, contactEmail, locationScope ("all_india"|"state"|"district"|"city"), selectedStateCode (e.g. "ALL", "IN-TN", "IN-DL", "IN-KL", "IN-KA", "IN-AP", "IN-TG", "IN-MH"), locationDetails, tags (array of 6-8 SEO keyword tags without leading #).
+
+ADMIN-SUPPLIED REFERENCE URL: ${inputUrl}
+EXTRACTED PAGE TEXT:
+${extractedPageText}`;
+
+      const aiRes = await runStructuredAiTask({
+        serviceClient,
+        purpose: 'content',
+        prompt: urlPrompt,
+        temperature: 0.2,
+        settings,
+        keys,
+      });
+
+      return new Response(
+        JSON.stringify({
+          fetchedUrl: inputUrl,
+          pageTitle,
+          rawExtractedText: extractedPageText,
+          provider: aiRes.provider,
+          data: aiRes.parsedJson ?? parseJsonSafe(aiRes.rawText),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
 
     // ------------------------------------------------------------------------
     // Mode: Vision Extract (Uploaded Poster / Photo / Notice Screenshot OCR)

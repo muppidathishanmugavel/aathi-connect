@@ -3,6 +3,7 @@ import {
   AlertCircle,
   FileUp,
   Info,
+  Link as LinkIcon,
   Search,
   Sparkles,
   Trash2,
@@ -85,6 +86,8 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
 }) => {
   const [form, setForm] = useState<Opportunity>(initialOpportunity ?? createEmptyOpportunity());
   const [rawPasteText, setRawPasteText] = useState('');
+  const [referenceUrlInput, setReferenceUrlInput] = useState('');
+  const [fetchingUrl, setFetchingUrl] = useState(false);
   const [parsingRaw, setParsingRaw] = useState(false);
   const [tagDraft, setTagDraft] = useState('');
   const [langSearch, setLangSearch] = useState('');
@@ -141,6 +144,80 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
         targetLanguages: next.length > 0 ? next : [code],
       };
     });
+  }
+
+  async function handleFetchFromUrl(urlToRead?: string) {
+    const targetUrl = (urlToRead ?? referenceUrlInput).trim();
+    if (!targetUrl) {
+      setError('Paste an official http:// or https:// website URL first.');
+      return;
+    }
+    setError(null);
+    setHintNotice(null);
+    setFetchingUrl(true);
+    try {
+      const res = await automationService.extractFromSuppliedUrl(targetUrl);
+      const data = res.data ?? {};
+      const validCats = new Set(Object.keys(CATEGORY_LABELS));
+      const cat =
+        typeof data.category === 'string' && validCats.has(data.category)
+          ? (data.category as OpportunityCategory)
+          : form.category;
+      const validScopes = new Set(['all_india', 'state', 'district', 'city', 'local_area']);
+      const pickedScope =
+        typeof data.locationScope === 'string' && validScopes.has(data.locationScope)
+          ? (data.locationScope as Opportunity['locationScope'])
+          : form.locationScope;
+      const pickedState =
+        typeof data.selectedStateCode === 'string' &&
+        INDIAN_STATES.some((s) => s.code === data.selectedStateCode)
+          ? data.selectedStateCode
+          : form.selectedStateCode;
+      const tags = Array.isArray(data.tags)
+        ? data.tags.map((t) => String(t).replace(/^#/, '').trim()).filter(Boolean)
+        : [];
+
+      if (res.rawExtractedText) {
+        setRawPasteText(res.rawExtractedText.slice(0, 4000));
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        title: String(data.title ?? '').trim() || prev.title,
+        organisationName: String(data.organisationName ?? '').trim() || prev.organisationName,
+        category: cat,
+        description: String(data.description ?? '').trim() || prev.description,
+        sourceUrl: String(data.sourceUrl ?? '').trim() || targetUrl,
+        applicationUrl: String(data.applicationUrl ?? '').trim() || prev.applicationUrl || targetUrl,
+        eligibility: String(data.eligibility ?? '').trim() || prev.eligibility,
+        qualification: String(data.qualification ?? '').trim() || prev.qualification,
+        ageLimit: String(data.ageLimit ?? '').trim() || prev.ageLimit,
+        fees: String(data.fees ?? '').trim() || prev.fees,
+        importantDates: String(data.importantDates ?? '').trim() || prev.importantDates,
+        applicationDeadline: String(data.applicationDeadline ?? '').trim() || prev.applicationDeadline,
+        benefits: String(data.benefits ?? '').trim() || prev.benefits,
+        requiredDocuments: String(data.requiredDocuments ?? '').trim() || prev.requiredDocuments,
+        contactPerson: String(data.contactPerson ?? '').trim() || prev.contactPerson,
+        contactMobile: String(data.contactMobile ?? '').trim() || prev.contactMobile,
+        contactEmail: String(data.contactEmail ?? '').trim() || prev.contactEmail,
+        locationScope: pickedScope,
+        selectedStateCode: pickedState,
+        selectedStateCodes: [pickedState],
+        locationDetails: String(data.locationDetails ?? '').trim() || prev.locationDetails,
+        manualTrendingKeywords: tags.length
+          ? Array.from(new Set([...(prev.manualTrendingKeywords ?? []), ...tags])).slice(0, 10)
+          : prev.manualTrendingKeywords,
+        updatedAt: new Date().toISOString(),
+      }));
+
+      setHintNotice(
+        `Fetched details from "${res.fetchedUrl}" via ${res.provider}. Review extracted fields below and click GENERATE CONTENT.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not fetch details from that URL.');
+    } finally {
+      setFetchingUrl(false);
+    }
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -416,16 +493,16 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
         </div>
       )}
 
-      {/* Quick Raw Message Auto-Fill */}
+      {/* Quick Raw Message & Admin-Supplied URL Auto-Fill */}
       <div className="bg-gradient-to-br from-teal-50 via-white to-sky-50 rounded-2xl border border-teal-200 p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-teal-700" />
-              Quick Paste Raw Message (WhatsApp / Circular / Notice)
+              Quick Paste URL or Raw Message (WhatsApp / Website / Google Doc / Circular)
             </h3>
             <p className="text-xs text-slate-600">
-              Paste raw text and click <strong>Auto-Fill Form &amp; Tags</strong> to extract Title, Organisation, Category, Description, Dates, URLs, Location, and Hashtag Keywords automatically.
+              Paste a website link (or public Google Doc) or raw text to auto-fill Title, Organisation, Category, Description, Dates, Links, Location, and Hashtags via AI.
             </p>
           </div>
           <button
@@ -436,6 +513,28 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
           >
             <Wand2 className="w-3.5 h-3.5" />
             {parsingRaw ? 'Extracting…' : 'Auto-Fill Form & Tags'}
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <LinkIcon className="w-3.5 h-3.5 text-teal-700 absolute left-3 top-2.5" />
+            <input
+              type="url"
+              value={referenceUrlInput}
+              onChange={(e) => setReferenceUrlInput(e.target.value)}
+              placeholder="Paste official website URL or public Google Doc link (https://...)"
+              className="w-full rounded-xl border border-teal-200 bg-white pl-9 pr-3 py-2 text-xs focus:ring-2 focus:ring-teal-600 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={fetchingUrl || !referenceUrlInput.trim() || !isOnline || !canUseEdgeAi}
+            onClick={() => void handleFetchFromUrl()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            <LinkIcon className="w-3.5 h-3.5" />
+            {fetchingUrl ? 'Reading Page…' : 'Fetch Details from URL'}
           </button>
         </div>
 
