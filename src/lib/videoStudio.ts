@@ -74,7 +74,7 @@ export function sanitizeTextForSpeech(raw: string, langCode: LanguageCode = 'en'
     .replace(/(?:https?:\/\/)?t\.me\/[A-Za-z0-9_]+/gi, isTa ? 'நமது டெலிகிராம் சேனல்' : 'our Aathi Connect Telegram channel')
     .replace(/https?:\/\/[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணைப்பு' : 'the official link in the description')
     .replace(/\bwww\.[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணையதளம்' : 'the official website in the description')
-    .replace(/#[A-Za-z0-9_\u0900-\u0DFF]+/g, ' ')
+    .replace(/(^|\s)#\S+/g, ' ')
     .replace(/[*•▪►→←|#_~`]+/g, ' ')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
     .replace(
