@@ -275,9 +275,8 @@ Deno.serve(async (req) => {
           },
           body: JSON.stringify({
             model: mId,
-            messages: [{ role: 'user', content: 'Respond with JSON: {"ok":true}' }],
-            response_format: { type: 'json_object' },
-            max_completion_tokens: 32,
+            messages: [{ role: 'user', content: 'Reply with: OK' }],
+            max_completion_tokens: 256,
             temperature: 0,
           }),
         });
@@ -300,7 +299,7 @@ Deno.serve(async (req) => {
       let availableModels: Array<{ id: string; ownedBy: string; supportsVision: boolean; active: boolean }> = [];
       let autoSwitched = false;
 
-      if (pingRes.status === 404) {
+      if (pingRes.status === 404 || pingRes.status === 400) {
         try {
           availableModels = await listGroqModels(keys.groqKey);
           const candidates = orderGroqCandidates(availableModels, requestedModel, false);
@@ -314,10 +313,10 @@ Deno.serve(async (req) => {
               autoSwitched = true;
               break;
             }
-            if (pingRes.status !== 404) break;
+            if (pingRes.status !== 404 && pingRes.status !== 400) break;
           }
         } catch {
-          // keep original 404
+          // keep original response
         }
       }
 

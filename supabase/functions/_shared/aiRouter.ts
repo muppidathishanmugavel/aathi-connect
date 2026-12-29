@@ -59,13 +59,24 @@ const DEFAULT_SETTINGS: AiSettingsRow = {
 };
 
 export function parseJsonSafe(rawText: string): Record<string, unknown> {
-  const cleaned = rawText
-    .trim()
+  const noThink = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+  const cleaned = noThink
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```$/i, '')
     .trim();
-  return JSON.parse(cleaned) as Record<string, unknown>;
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new Error('AI response did not contain valid JSON');
+  }
 }
 
 export async function loadAiSettings(serviceClient: SupabaseClient): Promise<AiSettingsRow> {
@@ -155,13 +166,13 @@ export async function listGroqModels(groqKey: string): Promise<
 
 const PREFERRED_GROQ_ORDER = [
   'llama-3.3-70b-versatile',
-  'openai/gpt-oss-120b',
-  'openai/gpt-oss-20b',
   'llama-3.1-8b-instant',
-  'qwen/qwen3-32b',
-  'gemma2-9b-it',
   'meta-llama/llama-4-scout-17b-16e-instruct',
   'meta-llama/llama-4-maverick-17b-128e-instruct',
+  'gemma2-9b-it',
+  'qwen/qwen3-32b',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
 ];
 
 export function orderGroqCandidates(
@@ -212,7 +223,7 @@ async function callGroqChat(args: {
       ]
     : args.prompt;
 
-  async function attemptSingleModel(modelName: string): Promise<{
+  async function attemptSingleModel(modelName: string, enforceJson = true): Promise<{
     res: Response;
     rateLimit: Record<string, string>;
   }> {
@@ -222,7 +233,7 @@ async function callGroqChat(args: {
       temperature: args.temperature ?? 0.25,
       max_completion_tokens: 4096,
     };
-    if (args.jsonMode !== false) {
+    if (args.jsonMode !== false && enforceJson) {
       body.response_format = { type: 'json_object' };
     }
 
@@ -246,14 +257,20 @@ async function callGroqChat(args: {
         body: JSON.stringify(body),
       });
     }
+
+    // Reasoning models (e.g. gpt-oss / qwen3) can fail json_validate_failed if they emit empty/reasoning chunks under strict json_object
+    if (res.status === 400 && args.jsonMode !== false && enforceJson) {
+      return attemptSingleModel(modelName, false);
+    }
+
     return { res, rateLimit: extractGroqRateLimit(res.headers) };
   }
 
   let triedModel = args.model;
   let { res, rateLimit } = await attemptSingleModel(triedModel);
 
-  // If the configured model is 404 (disabled/unavailable on this Groq account), auto-resolve a live accessible model
-  if (res.status === 404) {
+  // If the configured model is 404/400 (disabled/unavailable on this Groq account), auto-resolve a live accessible model
+  if (res.status === 404 || res.status === 400) {
     try {
       const liveModels = await listGroqModels(args.apiKey);
       const candidates = orderGroqCandidates(liveModels, args.model, Boolean(args.imageDataUrl));
@@ -263,10 +280,10 @@ async function callGroqChat(args: {
         const nextAttempt = await attemptSingleModel(fallbackId);
         res = nextAttempt.res;
         rateLimit = nextAttempt.rateLimit;
-        if (res.ok || res.status !== 404) break;
+        if (res.ok || (res.status !== 404 && res.status !== 400)) break;
       }
     } catch {
-      // keep original 404 response
+      // keep original response
     }
   }
 
