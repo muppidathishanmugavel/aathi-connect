@@ -245,7 +245,8 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === 'publish') {
-      // Optionally resolve target account row for multi-channel / multi-page support
+      // Resolve custom channel/page overrides ONLY for non-default multi-accounts;
+      // default accounts always use the verified Supabase Secrets credentials.
       let targetExternalId = (body.externalAccountId || '').trim();
       let targetAlias = (body.secretAlias || 'default').trim();
       if (body.socialAccountId) {
@@ -255,12 +256,12 @@ Deno.serve(async (req) => {
           .eq('id', body.socialAccountId)
           .maybeSingle();
         if (accRow) {
-          if (!targetExternalId && /^\d+$/.test(String(accRow.external_account_id || ''))) {
-            targetExternalId = String(accRow.external_account_id);
-          } else if (!targetExternalId && body.platform === 'telegram' && accRow.external_account_id) {
-            targetExternalId = String(accRow.external_account_id);
-          }
           if (accRow.secret_alias) targetAlias = String(accRow.secret_alias);
+          if (targetAlias !== 'default' && !targetExternalId && accRow.external_account_id) {
+            if (body.platform === 'telegram' || /^\d+$/.test(String(accRow.external_account_id))) {
+              targetExternalId = String(accRow.external_account_id);
+            }
+          }
         }
       }
 
