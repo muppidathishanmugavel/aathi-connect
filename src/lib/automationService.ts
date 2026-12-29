@@ -369,6 +369,8 @@ export const automationService = {
   async testGroqConnection(modelToTest?: string): Promise<{
     ok: boolean;
     model?: string;
+    autoSwitched?: boolean;
+    availableModels?: GroqModelInfo[];
     rateLimit?: Record<string, string>;
     message?: string;
   }> {
@@ -379,7 +381,14 @@ export const automationService = {
       body: { mode: 'test_groq', modelToTest },
     });
     if (error) return { ok: false, message: await extractEdgeError(error) };
-    return data as { ok: boolean; model?: string; rateLimit?: Record<string, string>; message?: string };
+    return data as {
+      ok: boolean;
+      model?: string;
+      autoSwitched?: boolean;
+      availableModels?: GroqModelInfo[];
+      rateLimit?: Record<string, string>;
+      message?: string;
+    };
   },
 
   async triggerDailyDiscoveryNow(force = true): Promise<Record<string, unknown>> {

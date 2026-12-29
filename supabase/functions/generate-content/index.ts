@@ -7,6 +7,7 @@ import { encryptSecret, maskSecret } from '../_shared/crypto.ts';
 import {
   listGroqModels,
   loadAiSettings,
+  orderGroqCandidates,
   parseJsonSafe,
   resolveProviderKeys,
   runStructuredAiTask,
@@ -263,32 +264,61 @@ Deno.serve(async (req) => {
         );
       }
 
-      const modelId = (body.modelToTest || settings.content_model || 'llama-3.3-70b-versatile').trim();
-      const pingRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${keys.groqKey}`,
-        },
-        body: JSON.stringify({
-          model: modelId,
-          messages: [{ role: 'user', content: 'Respond with JSON: {"ok":true}' }],
-          response_format: { type: 'json_object' },
-          max_completion_tokens: 32,
-          temperature: 0,
-        }),
-      });
+      const requestedModel = (body.modelToTest || settings.content_model || 'llama-3.3-70b-versatile').trim();
 
-      const rateLimit: Record<string, string> = {};
-      for (const hdr of [
-        'x-ratelimit-limit-requests',
-        'x-ratelimit-remaining-requests',
-        'x-ratelimit-reset-requests',
-        'x-ratelimit-limit-tokens',
-        'x-ratelimit-remaining-tokens',
-      ]) {
-        const val = pingRes.headers.get(hdr);
-        if (val) rateLimit[hdr] = val;
+      async function pingGroq(mId: string) {
+        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${keys.groqKey}`,
+          },
+          body: JSON.stringify({
+            model: mId,
+            messages: [{ role: 'user', content: 'Respond with JSON: {"ok":true}' }],
+            response_format: { type: 'json_object' },
+            max_completion_tokens: 32,
+            temperature: 0,
+          }),
+        });
+        const rl: Record<string, string> = {};
+        for (const hdr of [
+          'x-ratelimit-limit-requests',
+          'x-ratelimit-remaining-requests',
+          'x-ratelimit-reset-requests',
+          'x-ratelimit-limit-tokens',
+          'x-ratelimit-remaining-tokens',
+        ]) {
+          const val = res.headers.get(hdr);
+          if (val) rl[hdr] = val;
+        }
+        return { res, rl };
+      }
+
+      let modelId = requestedModel;
+      let { res: pingRes, rl: rateLimit } = await pingGroq(modelId);
+      let availableModels: Array<{ id: string; ownedBy: string; supportsVision: boolean; active: boolean }> = [];
+      let autoSwitched = false;
+
+      if (pingRes.status === 404) {
+        try {
+          availableModels = await listGroqModels(keys.groqKey);
+          const candidates = orderGroqCandidates(availableModels, requestedModel, false);
+          for (const candidate of candidates) {
+            if (candidate === modelId) continue;
+            modelId = candidate;
+            const retry = await pingGroq(candidate);
+            pingRes = retry.res;
+            rateLimit = retry.rl;
+            if (pingRes.ok) {
+              autoSwitched = true;
+              break;
+            }
+            if (pingRes.status !== 404) break;
+          }
+        } catch {
+          // keep original 404
+        }
       }
 
       if (!pingRes.ok) {
@@ -307,17 +337,29 @@ Deno.serve(async (req) => {
             ok: false,
             status: pingRes.status,
             model: modelId,
+            availableModels,
             rateLimit,
-            message: `Groq HTTP ${pingRes.status}: ${errText.slice(0, 260)}`,
+            message: `Groq HTTP ${pingRes.status} (${modelId}): ${errText.slice(0, 260)}`,
           }),
           { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
 
       const okPayload = await pingRes.json();
+      const verifiedModel = okPayload?.model || modelId;
+      const visionCandidate = availableModels.find((m) => m.supportsVision)?.id;
+
       await serviceClient
         .from('ai_provider_settings')
         .update({
+          ...(autoSwitched
+            ? {
+                content_model: verifiedModel,
+                translation_model: verifiedModel,
+                research_model: verifiedModel,
+                ...(visionCandidate ? { vision_model: visionCandidate } : {}),
+              }
+            : {}),
           last_tested_at: new Date().toISOString(),
           last_test_status: 'connected',
           last_error: null,
@@ -328,7 +370,9 @@ Deno.serve(async (req) => {
       return new Response(
         JSON.stringify({
           ok: true,
-          model: okPayload?.model || modelId,
+          model: verifiedModel,
+          autoSwitched,
+          availableModels,
           rateLimit,
           testedAt: new Date().toISOString(),
         }),

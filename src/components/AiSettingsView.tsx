@@ -134,10 +134,17 @@ export const AiSettingsView: React.FC<AiSettingsViewProps> = ({
     setBusy(`Testing Groq API with model "${form.contentModel}"…`);
     try {
       const res = await automationService.testGroqConnection(form.contentModel);
+      if (res.availableModels && res.availableModels.length > 0) {
+        setModels(res.availableModels);
+      }
       if (!res.ok) {
         setErrorMsg(res.message || 'Groq connection test failed.');
       } else {
-        setNotice(`Groq Connected (${res.model})! Rate-limit headers captured below.`);
+        setNotice(
+          res.autoSwitched
+            ? `Groq Connected! Auto-switched to accessible model "${res.model}" and updated defaults.`
+            : `Groq Connected (${res.model})! Rate-limit headers captured below.`,
+        );
       }
       await refreshStatus();
     } finally {

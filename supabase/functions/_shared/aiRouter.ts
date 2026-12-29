@@ -143,7 +143,7 @@ export async function listGroqModels(groqKey: string): Promise<
   };
   return (payload.data ?? [])
     .filter((m) => m.active !== false)
-    .filter((m) => !/whisper|tts|playai|guard/i.test(m.id))
+    .filter((m) => !/whisper|tts|playai|guard|orpheus|safeguard|prompt-guard/i.test(m.id))
     .map((m) => ({
       id: m.id,
       ownedBy: m.owned_by || 'groq',
@@ -151,6 +151,34 @@ export async function listGroqModels(groqKey: string): Promise<
       active: m.active !== false,
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+const PREFERRED_GROQ_ORDER = [
+  'llama-3.3-70b-versatile',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.1-8b-instant',
+  'qwen/qwen3-32b',
+  'gemma2-9b-it',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+];
+
+export function orderGroqCandidates(
+  liveModels: Array<{ id: string; supportsVision: boolean }>,
+  preferredId: string,
+  wantVision: boolean,
+): string[] {
+  const liveIds = liveModels
+    .filter((m) => (!wantVision ? true : m.supportsVision))
+    .map((m) => m.id);
+  const pool = liveIds.length > 0 ? liveIds : liveModels.map((m) => m.id);
+  const ordered = [
+    ...(preferredId && !pool.includes(preferredId) ? [] : [preferredId].filter(Boolean)),
+    ...PREFERRED_GROQ_ORDER.filter((id) => pool.includes(id)),
+    ...pool,
+  ];
+  return Array.from(new Set(ordered));
 }
 
 function extractGroqRateLimit(headers: Headers): Record<string, string> {
@@ -184,29 +212,21 @@ async function callGroqChat(args: {
       ]
     : args.prompt;
 
-  const body: Record<string, unknown> = {
-    model: args.model,
-    messages: [{ role: 'user', content }],
-    temperature: args.temperature ?? 0.25,
-    max_completion_tokens: 4096,
-  };
-  if (args.jsonMode !== false) {
-    body.response_format = { type: 'json_object' };
-  }
+  async function attemptSingleModel(modelName: string): Promise<{
+    res: Response;
+    rateLimit: Record<string, string>;
+  }> {
+    const body: Record<string, unknown> = {
+      model: modelName,
+      messages: [{ role: 'user', content }],
+      temperature: args.temperature ?? 0.25,
+      max_completion_tokens: 4096,
+    };
+    if (args.jsonMode !== false) {
+      body.response_format = { type: 'json_object' };
+    }
 
-  let res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${args.apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-
-  // Safe single retry on transient 429 or 503 after short 1.2s delay
-  if (res.status === 429 || res.status === 503) {
-    await new Promise((r) => setTimeout(r, 1200));
-    res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    let res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -214,13 +234,45 @@ async function callGroqChat(args: {
       },
       body: JSON.stringify(body),
     });
+
+    if (res.status === 429 || res.status === 503) {
+      await new Promise((r) => setTimeout(r, 1200));
+      res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${args.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
+    }
+    return { res, rateLimit: extractGroqRateLimit(res.headers) };
   }
 
-  const rateLimit = extractGroqRateLimit(res.headers);
+  let triedModel = args.model;
+  let { res, rateLimit } = await attemptSingleModel(triedModel);
+
+  // If the configured model is 404 (disabled/unavailable on this Groq account), auto-resolve a live accessible model
+  if (res.status === 404) {
+    try {
+      const liveModels = await listGroqModels(args.apiKey);
+      const candidates = orderGroqCandidates(liveModels, args.model, Boolean(args.imageDataUrl));
+      for (const fallbackId of candidates) {
+        if (fallbackId === triedModel) continue;
+        triedModel = fallbackId;
+        const nextAttempt = await attemptSingleModel(fallbackId);
+        res = nextAttempt.res;
+        rateLimit = nextAttempt.rateLimit;
+        if (res.ok || res.status !== 404) break;
+      }
+    } catch {
+      // keep original 404 response
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text();
-    const err = new Error(`Groq HTTP ${res.status} (${args.model}): ${errText.slice(0, 280)}`);
+    const err = new Error(`Groq HTTP ${res.status} (${triedModel}): ${errText.slice(0, 280)}`);
     (err as Error & { status?: number; rateLimit?: Record<string, string> }).status = res.status;
     (err as Error & { rateLimit?: Record<string, string> }).rateLimit = rateLimit;
     throw err;
