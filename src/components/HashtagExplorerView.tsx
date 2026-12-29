@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Hash, Info, Plus, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, Copy, Hash, Info, Plus, Sparkles, X } from 'lucide-react';
 import { LanguageSelectOptions } from './LanguageSelectOptions';
 import { generateSmartHashtags } from '../lib/hashtagEngine';
 import type {
@@ -17,6 +17,7 @@ interface HashtagExplorerViewProps {
   onSelectOpportunity: (id: string) => void;
   onSaveOpportunity: (opp: Opportunity) => Promise<void>;
   onSaveVersion: (ver: ContentVersion) => Promise<void>;
+  onNextPoster?: (oppId: string) => void;
 }
 
 export const HashtagExplorerView: React.FC<HashtagExplorerViewProps> = ({
@@ -26,6 +27,7 @@ export const HashtagExplorerView: React.FC<HashtagExplorerViewProps> = ({
   onSelectOpportunity,
   onSaveOpportunity,
   onSaveVersion,
+  onNextPoster,
 }) => {
   const activeOpp = useMemo(
     () =>
@@ -272,6 +274,19 @@ export const HashtagExplorerView: React.FC<HashtagExplorerViewProps> = ({
             <Sparkles className="w-3.5 h-3.5" />
             Apply to {lang.toUpperCase()} Version
           </button>
+          {onNextPoster && activeOpp && (
+            <button
+              type="button"
+              onClick={async () => {
+                await applyToContentVersion();
+                onNextPoster(activeOpp.id);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+            >
+              Save & Next: Poster Generator
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

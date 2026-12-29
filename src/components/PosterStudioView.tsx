@@ -44,6 +44,8 @@ interface PosterStudioViewProps {
   onSaveVersion: (version: ContentVersion) => Promise<void>;
   onBumpAiUsage: () => Promise<void>;
   onRecordExport: () => Promise<void>;
+  onOpenVideoStudio?: (oppId: string) => void;
+  onOpenReview?: (oppId: string) => void;
 }
 
 export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
@@ -56,6 +58,8 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
   onSaveVersion,
   onBumpAiUsage,
   onRecordExport,
+  onOpenVideoStudio,
+  onOpenReview,
 }) => {
   const [oppId, setOppId] = useState<string>(
     selectedOpportunityId || opportunities[0]?.id || '',
@@ -638,6 +642,32 @@ export const PosterStudioView: React.FC<PosterStudioViewProps> = ({
               <Download className="w-4 h-4" />
               Download JPG
             </button>
+            {onOpenVideoStudio && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={async () => {
+                  await saveCurrentPoster();
+                  onOpenVideoStudio(activeOpp.id);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Save & Next: Video Generator →
+              </button>
+            )}
+            {onOpenReview && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={async () => {
+                  await saveCurrentPoster();
+                  onOpenReview(activeOpp.id);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Save & Next: Approval Centre →
+              </button>
+            )}
           </div>
         </div>
 

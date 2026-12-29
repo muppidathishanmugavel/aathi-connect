@@ -47,6 +47,7 @@ interface VideoStudioViewProps {
   onSelectOpportunity: (id: string) => void;
   onSaveVideoProject: (project: VideoProject) => Promise<void>;
   onRecordVideoExport: () => Promise<void>;
+  onOpenReview?: (oppId: string) => void;
 }
 
 export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
@@ -56,6 +57,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
   onSelectOpportunity,
   onSaveVideoProject,
   onRecordVideoExport,
+  onOpenReview,
 }) => {
   const activeOpp = useMemo(
     () =>
@@ -896,6 +898,15 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
           >
             <Download className="w-3.5 h-3.5" /> Upload in YouTube Studio
           </a>
+          {onOpenReview && (
+            <button
+              type="button"
+              onClick={() => onOpenReview(activeOpp.id)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+            >
+              Next Step: Approval Centre →
+            </button>
+          )}
         </div>
       </div>
     </div>

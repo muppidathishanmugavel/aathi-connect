@@ -207,7 +207,7 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
     await onRecordApproval(activeOpp.id, activeVersion.id, decision, approvalNotes, checklistOk);
     setStatusNotice(
       decision === 'approved'
-        ? 'Version approved! You can now download the publishing package or open Poster Studio.'
+        ? 'Version approved! Opening Publishing Matrix…'
         : `Decision recorded: ${decision}.`,
     );
     setApprovalNotes('');

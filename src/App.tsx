@@ -302,6 +302,11 @@ export function App() {
       const nextUsage = await offlineDb.bumpUsage('documentsParsed');
       setUsage(nextUsage);
     }
+    setSelectedOppId(opp.id);
+    setEditingOpportunity(undefined);
+    setActiveTab('ai_generator');
+    setGlobalNotice('Draft saved! Moved automatically to Step 3: AI Content Generator.');
+    setTimeout(() => setGlobalNotice(null), 5000);
   }
 
   async function handleBumpUsage(kind: keyof Omit<UsageStats, 'lastUpdated'>) {
@@ -455,6 +460,13 @@ export function App() {
       };
       await storageService.saveOpportunity(updatedOpp, session.mode, session.userId);
       setOpportunities((prev) => [updatedOpp, ...prev.filter((o) => o.id !== updatedOpp.id)]);
+    }
+
+    if (decision === 'approved') {
+      setSelectedOppId(oppId);
+      setActiveTab('publishing');
+      setGlobalNotice('Approved! Moved automatically to Step 10: Publishing Matrix.');
+      setTimeout(() => setGlobalNotice(null), 5000);
     }
   }
 
@@ -771,20 +783,29 @@ export function App() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
+    stepNum?: string;
+    sectionHeader?: string;
     group?: 'podcast';
   }[] = [
-    { id: 'dashboard', label: uiLang === 'ta' ? '1. முகப்பு' : 'Overview', icon: LayoutDashboard },
-    { id: 'create', label: uiLang === 'ta' ? '2. என் தகவல்' : 'Submit My Content', icon: FilePlus2 },
-    { id: 'discovery', label: 'Daily Discovery', icon: Radar },
+    { id: 'dashboard', label: uiLang === 'ta' ? 'முகப்பு' : 'Overview', icon: LayoutDashboard },
+    // Step-by-Step Pipeline (1 -> 10)
+    {
+      id: 'create',
+      label: uiLang === 'ta' ? 'என் தகவல்' : 'Submit My Content',
+      icon: FilePlus2,
+      stepNum: '1',
+      sectionHeader: uiLang === 'ta' ? 'படிப்படியான செயல்முறை' : 'STEP-BY-STEP WORKFLOW',
+    },
+    { id: 'discovery', label: 'Daily Discovery', icon: Radar, stepNum: '2' },
     { id: 'research_results', label: 'Research Results', icon: SearchCheck },
-    { id: 'ai_generator', label: 'AI Content Generator', icon: Sparkles },
-    { id: 'translations', label: copy.nav.translations, icon: Languages },
-    { id: 'poster', label: 'Poster Generator', icon: ImageIcon },
-    { id: 'videos', label: 'Video Generator', icon: Film },
-    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
-    { id: 'locations', label: copy.nav.locations, icon: MapPin },
-    // AI PODCAST STUDIO (All 9 Requested Sections)
-    { id: 'podcast_create', label: 'Create Podcast', icon: Sparkles, group: 'podcast' },
+    { id: 'ai_generator', label: 'AI Content Generator', icon: Sparkles, stepNum: '3' },
+    { id: 'locations', label: copy.nav.locations, icon: MapPin, stepNum: '4' },
+    { id: 'translations', label: copy.nav.translations, icon: Languages, stepNum: '5' },
+    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash, stepNum: '6' },
+    { id: 'poster', label: 'Poster Generator', icon: ImageIcon, stepNum: '7' },
+    { id: 'videos', label: 'Video Generator', icon: Film, stepNum: '8' },
+    // AI PODCAST STUDIO (Audio/Video Studio before Approval)
+    { id: 'podcast_create', label: 'Create Podcast', icon: Sparkles, stepNum: '8b', group: 'podcast' },
     { id: 'podcast_single', label: 'Single Presenter', icon: Mic, group: 'podcast' },
     { id: 'podcast_two', label: 'Two Presenters', icon: Users, group: 'podcast' },
     { id: 'podcast_library', label: 'Podcast Library', icon: FolderKanban, group: 'podcast' },
@@ -793,18 +814,29 @@ export function App() {
     { id: 'podcast_languages', label: 'Language Settings', icon: Languages, group: 'podcast' },
     { id: 'podcast_templates', label: 'Podcast Templates', icon: LayoutTemplate, group: 'podcast' },
     { id: 'podcast_history', label: 'Generation History', icon: Clock, group: 'podcast' },
-    // Social, Approval, Automation & Observability
+    // Final Gate & Publishing
+    { id: 'review', label: 'Approval Centre', icon: CheckSquare, stepNum: '9' },
+    { id: 'publishing', label: 'Publishing Matrix', icon: Send, stepNum: '10' },
+    { id: 'calendar', label: 'Publishing Calendar', icon: Calendar },
+    // Channels, Archive & System Settings
+    {
+      id: 'library',
+      label: copy.nav.library,
+      icon: FolderKanban,
+      sectionHeader: 'CHANNELS & ARCHIVE',
+    },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'youtube_channels', label: 'YouTube Channels', icon: Tv },
     { id: 'facebook_pages', label: 'Facebook Pages', icon: Globe },
     { id: 'instagram_accounts', label: 'Instagram Accounts', icon: Camera },
-    { id: 'review', label: 'Approval Centre', icon: CheckSquare },
-    { id: 'publishing', label: 'Publishing Matrix', icon: Send },
-    { id: 'calendar', label: 'Publishing Calendar', icon: Calendar },
-    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-    { id: 'groq_settings', label: 'Groq Settings', icon: Cpu },
+    {
+      id: 'groq_settings',
+      label: 'Groq Settings',
+      icon: Cpu,
+      sectionHeader: 'AI & AUTOMATION SETTINGS',
+    },
     { id: 'ai_settings', label: 'AI Provider Settings', icon: Bot },
     { id: 'automation_settings', label: 'Automation Settings', icon: Clock },
-    { id: 'library', label: copy.nav.library, icon: FolderKanban },
     { id: 'error_logs', label: 'Error Logs', icon: AlertOctagon, badge: unreadNotifs || undefined },
     { id: 'policy', label: 'Policy Checker', icon: Scale },
     { id: 'settings', label: copy.nav.settings, icon: Settings },
@@ -838,6 +870,11 @@ export function App() {
               item.group !== 'podcast' && navItems[idx - 1]?.group === 'podcast';
             return (
               <React.Fragment key={item.id}>
+                {item.sectionHeader && (
+                  <div className="pt-3 pb-1 px-3 text-[10px] font-extrabold uppercase tracking-wider text-teal-300 border-t border-teal-900 mt-2">
+                    {item.sectionHeader}
+                  </div>
+                )}
                 {showPodcastHeader && (
                   <div className="pt-3 pb-1 px-3 text-[10px] font-extrabold uppercase tracking-wider text-amber-300 border-t border-teal-900 mt-2">
                     AI PODCAST STUDIO
@@ -852,13 +889,25 @@ export function App() {
                     if (item.id === 'create') setEditingOpportunity(undefined);
                     setActiveTab(item.id);
                   }}
-                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
                     active
                       ? 'bg-teal-700 text-white shadow-sm'
                       : 'text-teal-100/80 hover:bg-teal-900/70 hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  {item.stepNum ? (
+                    <span
+                      className={`w-5 h-5 rounded-full text-[10px] font-extrabold flex items-center justify-center shrink-0 ${
+                        active
+                          ? 'bg-white text-teal-900'
+                          : 'bg-teal-900/90 text-teal-200 border border-teal-700/80'
+                      }`}
+                    >
+                      {item.stepNum}
+                    </span>
+                  ) : (
+                    <Icon className="w-4 h-4 shrink-0" />
+                  )}
                   <span className="truncate flex-1 text-left">{item.label}</span>
                   {item.badge !== undefined && item.badge > 0 && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950">
@@ -1088,6 +1137,10 @@ export function App() {
               onSelectOpportunity={(id) => setSelectedOppId(id)}
               onSaveOpportunity={handleSaveOpportunity}
               onSaveVersion={handleSaveVersion}
+              onNextPoster={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('poster');
+              }}
             />
           )}
 
@@ -1127,6 +1180,14 @@ export function App() {
               onSaveVersion={handleSaveVersion}
               onBumpAiUsage={() => handleBumpUsage('aiGenerations')}
               onRecordExport={() => handleBumpUsage('postersExported')}
+              onOpenVideoStudio={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('videos');
+              }}
+              onOpenReview={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('review');
+              }}
             />
           )}
 
@@ -1140,6 +1201,10 @@ export function App() {
               onSelectOpportunity={(id) => setSelectedOppId(id)}
               onSaveVideoProject={handleSaveVideoProject}
               onRecordVideoExport={() => handleBumpUsage('videosExported')}
+              onOpenReview={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('review');
+              }}
             />
           )}
 
@@ -1382,7 +1447,10 @@ export function App() {
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
-              <span className="truncate max-w-[68px]">{item.label.split(' ')[0]}</span>
+              <span className="truncate max-w-[70px]">
+                {item.stepNum ? `${item.stepNum}. ` : ''}
+                {item.label.split(' ')[0]}
+              </span>
             </button>
           );
         })}
