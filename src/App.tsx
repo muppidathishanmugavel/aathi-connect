@@ -561,6 +561,20 @@ export function App() {
     });
   }
 
+  async function handleDeleteResearchSource(id: string) {
+    if (!session) return;
+    await automationService.deleteResearchSource(id, session.mode);
+    setResearchSources((prev) => prev.filter((s) => s.id !== id));
+  }
+
+  async function handleRestoreVerifiedFeeds() {
+    if (!session) return;
+    const synced = await automationService.restoreVerifiedIndianFeeds(session.mode);
+    if (synced.length > 0) setResearchSources(synced);
+    setGlobalNotice('Synced 4 verified live Indian official/jobs/education RSS feeds.');
+    setTimeout(() => setGlobalNotice(null), 5000);
+  }
+
   async function handleMarkNotificationsRead() {
     if (!session) return;
     await automationService.markAllNotificationsRead(session.mode);
@@ -806,6 +820,8 @@ export function App() {
                 handleSaveAutomationSettings({ ...automationSettings, paused, updatedAt: new Date().toISOString() })
               }
               onSaveSource={handleSaveResearchSource}
+              onDeleteSource={handleDeleteResearchSource}
+              onRestoreDefaultSources={handleRestoreVerifiedFeeds}
               onOpenOpportunityInReview={(oppId) => {
                 setSelectedOppId(oppId);
                 setActiveTab('review');

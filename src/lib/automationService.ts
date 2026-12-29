@@ -437,6 +437,97 @@ export const automationService = {
     }
   },
 
+  async deleteResearchSource(id: string, mode: AuthMode): Promise<void> {
+    if (mode === 'supabase' && supabase && navigator.onLine) {
+      await supabase.from('research_sources').delete().eq('id', id);
+    }
+  },
+
+  async restoreVerifiedIndianFeeds(mode: AuthMode): Promise<ResearchSource[]> {
+    if (mode !== 'supabase' || !supabase || !navigator.onLine) return [];
+    await supabase
+      .from('research_sources')
+      .delete()
+      .in('feed_url', [
+        'https://pib.gov.in/RssMain.aspx?ModId=8&Lang=1&Regid=3',
+        'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=7',
+      ]);
+
+    const defaults = [
+      {
+        name: 'PIB Press Releases (Govt of India)',
+        source_kind: 'rss',
+        category: 'Government Schemes',
+        feed_url: 'https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=3',
+        homepage_url: 'https://pib.gov.in',
+        scope: 'all_india',
+        state_name: null,
+        default_languages: ['en', 'ta', 'hi'],
+        is_permitted: true,
+        is_active: true,
+        notes: 'Official Press Information Bureau RSS feed',
+      },
+      {
+        name: 'Indian Govt & PSU Recruitment Feed',
+        source_kind: 'rss',
+        category: 'Job Recruitment',
+        feed_url: 'https://www.indgovtjobs.in/feeds/posts/default?alt=rss',
+        homepage_url: 'https://www.indgovtjobs.in',
+        scope: 'all_india',
+        state_name: null,
+        default_languages: ['en', 'ta'],
+        is_permitted: true,
+        is_active: true,
+        notes: 'Permitted public RSS aggregating Indian govt/PSU vacancies and last dates',
+      },
+      {
+        name: 'The Hindu Education & Scholarships RSS',
+        source_kind: 'rss',
+        category: 'Educational Opportunities',
+        feed_url: 'https://www.thehindu.com/education/feeder/default.rss',
+        homepage_url: 'https://www.thehindu.com/education/',
+        scope: 'all_india',
+        state_name: null,
+        default_languages: ['en', 'ta'],
+        is_permitted: true,
+        is_active: true,
+        notes: 'Permitted RSS feed for admissions, exams, scholarships, and courses',
+      },
+      {
+        name: 'The Hindu Tamil Nadu Regional RSS',
+        source_kind: 'rss',
+        category: 'Government Schemes',
+        feed_url: 'https://www.thehindu.com/news/national/tamil-nadu/feeder/default.rss',
+        homepage_url: 'https://www.thehindu.com/news/national/tamil-nadu/',
+        scope: 'state',
+        state_name: 'Tamil Nadu',
+        default_languages: ['ta', 'en'],
+        is_permitted: true,
+        is_active: true,
+        notes: 'Permitted RSS feed covering Tamil Nadu schemes, youth & public notices',
+      },
+    ];
+
+    await supabase.from('research_sources').upsert(defaults, { onConflict: 'feed_url' });
+    const { data } = await supabase.from('research_sources').select('*').order('name', { ascending: true });
+    return (data ?? []).map((s) => ({
+      id: s.id,
+      name: s.name,
+      sourceKind: s.source_kind,
+      category: s.category,
+      feedUrl: s.feed_url,
+      homepageUrl: s.homepage_url,
+      scope: s.scope,
+      stateName: s.state_name,
+      defaultLanguages: s.default_languages ?? ['en'],
+      isPermitted: s.is_permitted,
+      isActive: s.is_active,
+      notes: s.notes,
+      lastFetchedAt: s.last_fetched_at,
+      lastStatus: s.last_status,
+    }));
+  },
+
   async saveSocialAccountSecret(params: {
     platform: SocialPlatform;
     secretAlias: string;

@@ -108,23 +108,25 @@ export function parseFeedXml(xml: string): FeedItem[] {
 
 function inferCategory(title: string, summary: string, defaultCategory: string): string {
   const hay = `${title} ${summary}`.toLowerCase();
-  if (/scholarship|fellowship|stipend|nsp/.test(hay)) return 'scholarship_education';
+  if (/scholarship|fellowship|stipend|nsp|छात्रवृत्ति|फेलोशिप|உதவித்தொகை/.test(hay)) return 'scholarship_education';
   if (/intern|apprentice|nats|naps/.test(hay)) return 'internship_apprenticeship';
-  if (/recruit|vacancy|upsc|ssc|tnpsc|rrb|exam|hiring|job/.test(hay)) return 'job_recruitment';
-  if (/skill|training|iti|pmkvy|vocational|entrepreneur/.test(hay)) return 'skill_development';
-  if (/course|mooc|swayam|nptel|aicte|certificate/.test(hay)) return 'free_course_training';
-  if (/youth|nss|camp|hackathon|competition/.test(hay)) return 'youth_programme_event';
-  if (/government_scheme|scheme|yojana|subsidy|mission|ministry|cabinet/.test(hay)) return 'government_scheme';
-  return defaultCategory === 'Skill Development'
-    ? 'skill_development'
-    : defaultCategory === 'Educational Opportunities'
-      ? 'scholarship_education'
-      : 'government_scheme';
+  if (/recruit|vacancy|upsc|ssc|tnpsc|rrb|exam|hiring|job|post|रोजगार|भर्ती|வேலை/.test(hay)) return 'job_recruitment';
+  if (/skill|training|iti|pmkvy|vocational|entrepreneur|कौशल|प्रशिक्षण|பயிற்சி/.test(hay)) return 'skill_development';
+  if (/course|mooc|swayam|nptel|aicte|certificate|शिक्षा|கல்வி/.test(hay)) return 'free_course_training';
+  if (/youth|nss|camp|hackathon|competition|student|विद्यार्थी|மாணவர்|இளைஞர்/.test(hay)) return 'youth_programme_event';
+  if (/scheme|yojana|subsidy|mission|ministry|cabinet|योजना|अभियान|திட்டம்/.test(hay)) return 'government_scheme';
+  if (defaultCategory === 'Skill Development') return 'skill_development';
+  if (defaultCategory === 'Educational Opportunities' || defaultCategory === 'Scholarships') return 'scholarship_education';
+  if (defaultCategory === 'Job Recruitment') return 'job_recruitment';
+  return 'government_scheme';
 }
 
-function isPublicOpportunityCandidate(title: string, summary: string): boolean {
+function isPublicOpportunityCandidate(title: string, summary: string, sourceCategory: string): boolean {
   const hay = `${title} ${summary}`.toLowerCase();
-  return /scheme|yojana|scholar|fellow|intern|apprentice|recruit|job|vacancy|skill|training|course|student|youth|farmer|women|education|exam|aicte|ugc|admission|grant|subsidy|startup|employment|career/.test(
+  if (/job recruitment|educational opportunities|internships|scholarships|skill development/i.test(sourceCategory)) {
+    return hay.length > 15;
+  }
+  return /scheme|yojana|scholar|fellow|intern|apprentice|recruit|job|vacancy|skill|training|course|student|youth|farmer|women|education|exam|aicte|ugc|admission|grant|subsidy|startup|employment|career|योजना|फेलोशिप|छात्रवृत्ति|कौशल|रोजगार|भर्ती|प्रशिक्षण|शिक्षा|विद्यार्थी|अभियान|திட்டம்|வேலை|பயிற்சி|கல்வி|உதவித்தொகை|மாணவர்|இளைஞர்/.test(
     hay,
   );
 }
@@ -341,7 +343,7 @@ Deno.serve(async (req) => {
       sourcesChecked += 1;
       try {
         const controller = new AbortController();
-        const t = setTimeout(() => controller.abort(), 9000);
+        const t = setTimeout(() => controller.abort(), 14000);
         const feedRes = await fetch(src.feed_url, {
           signal: controller.signal,
           headers: { 'User-Agent': 'AathiConnectStudio-RSS/1.0' },
@@ -373,7 +375,7 @@ Deno.serve(async (req) => {
         }
 
         for (const item of items.slice(0, 20)) {
-          if (!isPublicOpportunityCandidate(item.title, item.summary)) continue;
+          if (!isPublicOpportunityCandidate(item.title, item.summary, src.category)) continue;
 
           const canonicalHash = normalizeTextHash(item.title, item.link);
           const cleanTitleKey = item.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
