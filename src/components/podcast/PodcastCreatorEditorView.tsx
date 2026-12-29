@@ -41,12 +41,14 @@ import type {
   PodcastVisualStyle,
   PodcastVoiceSettings,
 } from '../../types/podcast';
-import type { LanguageCode, Opportunity } from '../../types/studio';
+import type { ContentVersion, LanguageCode, Opportunity } from '../../types/studio';
 
 interface PodcastCreatorEditorViewProps {
   initialFormatLock?: PodcastFormat;
   initialPreset?: Partial<PodcastProject> | null;
   opportunities: Opportunity[];
+  contentVersions?: ContentVersion[];
+  selectedOpportunityId?: string;
   projects: PodcastProject[];
   activeProjectId?: string;
   voiceSettings: PodcastVoiceSettings;
@@ -116,10 +118,69 @@ function buildBlankPodcastProject(format: PodcastFormat = 'two_presenter'): Podc
   };
 }
 
+function hydrateProjectFromOpp(
+  base: PodcastProject,
+  opp: Opportunity,
+  versions: ContentVersion[] = [],
+): PodcastProject {
+  const oppVersions = versions.filter((v) => v.opportunityId === opp.id);
+  const bestVer =
+    oppVersions.find((v) => v.status === 'approved') ??
+    oppVersions.find((v) => v.languageCode === base.primaryLanguage) ??
+    oppVersions[0];
+
+  const contact = [opp.contactPerson, opp.contactMobile, opp.contactEmail].filter(Boolean).join(' • ');
+  const important = [
+    opp.eligibility ? `Eligibility: ${opp.eligibility}` : '',
+    opp.qualification ? `Qualification: ${opp.qualification}` : '',
+    opp.fees ? `Fees: ${opp.fees}` : '',
+    opp.benefits ? `Benefits: ${opp.benefits}` : '',
+    bestVer?.datesEligibilitySummary ?? '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const richDescription =
+    bestVer?.detailedPost && bestVer.detailedPost.length > opp.description.length
+      ? `${opp.description ? `${opp.description}\n\n` : ''}${bestVer.detailedPost}`
+      : opp.description || bestVer?.detailedPost || '';
+
+  return {
+    ...base,
+    opportunityId: opp.id,
+    topic: opp.title,
+    announcementTitle: opp.title,
+    fullInformation: richDescription,
+    sourceUrl: opp.sourceUrl,
+    applicationUrl: opp.applicationUrl || opp.sourceUrl,
+    deadline: opp.applicationDeadline || opp.importantDates,
+    contactDetails: contact,
+    importantInfo: important,
+    locationLabel: bestVer?.locationLabel || opp.locationDetails || 'India',
+    category: opp.category,
+    primaryLanguage: bestVer?.languageCode ?? base.primaryLanguage,
+    podcastTitle: bestVer?.shortHeadline || opp.title,
+    youtubeTitle: (bestVer?.youtubeTitle || opp.title).slice(0, 96),
+    youtubeDescription: bestVer?.youtubeDescription || richDescription,
+    instagramCaption: bestVer?.instagramCaption || '',
+    facebookCaption: bestVer?.facebookDescription || '',
+    hashtags: bestVer?.hashtags?.length ? bestVer.hashtags : base.hashtags,
+    seoKeywords: bestVer?.seoKeywords?.length ? bestVer.seoKeywords : base.seoKeywords,
+    thumbnail: {
+      ...base.thumbnail,
+      headline: (bestVer?.shortHeadline || opp.title).slice(0, 72),
+      keywordsBadge: CATEGORY_LABELS[opp.category]?.en ?? 'Public Opportunity',
+    },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> = ({
   initialFormatLock,
   initialPreset,
   opportunities,
+  contentVersions = [],
+  selectedOpportunityId,
   projects,
   activeProjectId,
   voiceSettings,
@@ -133,16 +194,33 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
     [projects, activeProjectId],
   );
 
+  const defaultSourceOpp = useMemo(() => {
+    if (selectedOpportunityId) {
+      const m = opportunities.find((o) => o.id === selectedOpportunityId);
+      if (m) return m;
+    }
+    return (
+      opportunities.find((o) => o.workflowStatus === 'approved') ??
+      opportunities.find((o) => o.workflowStatus === 'awaiting_approval') ??
+      opportunities[0] ??
+      null
+    );
+  }, [opportunities, selectedOpportunityId]);
+
+  const [selectedLibraryOppId, setSelectedLibraryOppId] = useState<string>(
+    defaultSourceOpp?.id ?? '',
+  );
+
   const [project, setProject] = useState<PodcastProject>(() => {
     if (matchedExisting) return matchedExisting;
     const base = buildBlankPodcastProject(initialFormatLock ?? initialPreset?.format ?? 'two_presenter');
-    return initialPreset ? { ...base, ...initialPreset } : base;
+    const withPreset = initialPreset ? { ...base, ...initialPreset } : base;
+    return defaultSourceOpp
+      ? hydrateProjectFromOpp(withPreset, defaultSourceOpp, contentVersions)
+      : withPreset;
   });
   const [inputMode, setInputMode] = useState<'library' | 'manual'>(
     opportunities.length > 0 ? 'library' : 'manual',
-  );
-  const [selectedLibraryOppId, setSelectedLibraryOppId] = useState<string>(
-    opportunities[0]?.id ?? '',
   );
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -162,38 +240,10 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
     const opp = opportunities.find((o) => o.id === oppId);
     if (!opp) return;
     setSelectedLibraryOppId(oppId);
-    const contact = [opp.contactPerson, opp.contactMobile, opp.contactEmail].filter(Boolean).join(' • ');
-    const important = [
-      opp.eligibility ? `Eligibility: ${opp.eligibility}` : '',
-      opp.qualification ? `Qualification: ${opp.qualification}` : '',
-      opp.fees ? `Fees: ${opp.fees}` : '',
-      opp.benefits ? `Benefits: ${opp.benefits}` : '',
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    setProject((prev) => ({
-      ...prev,
-      opportunityId: opp.id,
-      topic: opp.title,
-      announcementTitle: opp.title,
-      fullInformation: opp.description,
-      sourceUrl: opp.sourceUrl,
-      applicationUrl: opp.applicationUrl || opp.sourceUrl,
-      deadline: opp.applicationDeadline || opp.importantDates,
-      contactDetails: contact,
-      importantInfo: important,
-      locationLabel: opp.locationDetails || 'India',
-      category: opp.category,
-      podcastTitle: opp.title,
-      thumbnail: {
-        ...prev.thumbnail,
-        headline: opp.title.slice(0, 72),
-        keywordsBadge: CATEGORY_LABELS[opp.category]?.en ?? 'Public Opportunity',
-      },
-      updatedAt: new Date().toISOString(),
-    }));
-    setNotice(`Loaded "${opp.title}" from Aathi Connect Content Library — ready to generate!`);
+    setProject((prev) => hydrateProjectFromOpp(prev, opp, contentVersions));
+    setNotice(
+      `Loaded "${opp.title}" (${opp.workflowStatus.replace(/_/g, ' ')}) with Approval Centre details — click Generate AI Podcast Script!`,
+    );
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -248,32 +298,42 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
   async function handleGenerateScript() {
     setErrorMsg(null);
     setNotice(null);
-    if (!project.announcementTitle.trim() && !project.fullInformation.trim()) {
-      setErrorMsg('Enter an Announcement Title / Topic or load one from your Content Library first.');
-      return;
+
+    let workingProject = project;
+    if (!workingProject.announcementTitle.trim() && !workingProject.fullInformation.trim()) {
+      const selectedOpp =
+        opportunities.find((o) => o.id === selectedLibraryOppId) ?? opportunities[0];
+      if (selectedOpp) {
+        workingProject = hydrateProjectFromOpp(workingProject, selectedOpp, contentVersions);
+        setProject(workingProject);
+      } else {
+        setErrorMsg('Enter an Announcement Title / Topic or load one from Approval Centre / Content Library first.');
+        return;
+      }
     }
-    setBusy(`Generating ${project.format === 'single_presenter' ? 'Single-Presenter' : 'Two-Presenter'} script via Groq/Gemini…`);
+
+    setBusy(`Generating ${workingProject.format === 'single_presenter' ? 'Single-Presenter' : 'Two-Presenter'} script via Groq/Gemini…`);
     try {
       const res = await podcastService.generateScriptWithAi({
-        format: project.format,
-        durationPreset: project.durationPreset,
-        customDurationSec: project.customDurationSec,
-        languageCode: project.primaryLanguage,
-        shortFormMode: project.shortFormMode,
-        presenter1Name: project.presenter1Name,
-        presenter2Name: project.presenter2Name,
+        format: workingProject.format,
+        durationPreset: workingProject.durationPreset,
+        customDurationSec: workingProject.customDurationSec,
+        languageCode: workingProject.primaryLanguage,
+        shortFormMode: workingProject.shortFormMode,
+        presenter1Name: workingProject.presenter1Name,
+        presenter2Name: workingProject.presenter2Name,
         input: {
-          topic: project.topic || project.announcementTitle,
-          announcementTitle: project.announcementTitle,
-          fullInformation: project.fullInformation,
-          sourceUrl: project.sourceUrl,
-          applicationUrl: project.applicationUrl,
-          deadline: project.deadline,
-          contactDetails: project.contactDetails,
-          importantInfo: project.importantInfo,
-          additionalInstructions: project.additionalInstructions,
-          locationLabel: project.locationLabel,
-          category: project.category,
+          topic: workingProject.topic || workingProject.announcementTitle,
+          announcementTitle: workingProject.announcementTitle,
+          fullInformation: workingProject.fullInformation,
+          sourceUrl: workingProject.sourceUrl,
+          applicationUrl: workingProject.applicationUrl,
+          deadline: workingProject.deadline,
+          contactDetails: workingProject.contactDetails,
+          importantInfo: workingProject.importantInfo,
+          additionalInstructions: workingProject.additionalInstructions,
+          locationLabel: workingProject.locationLabel,
+          category: workingProject.category,
         },
       });
 
@@ -302,13 +362,13 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
       const { srtText, vttText } = buildSrtAndVttFromDialogues(timed);
 
       const updated: PodcastProject = {
-        ...project,
-        podcastTitle: String(d.podcast_title || project.announcementTitle),
+        ...workingProject,
+        podcastTitle: String(d.podcast_title || workingProject.announcementTitle),
         introduction: String(d.introduction || ''),
         conclusion: String(d.conclusion || ''),
         callToAction: String(d.call_to_action || ''),
-        closing: String(d.closing || project.closing),
-        youtubeTitle: String(d.youtube_title || project.announcementTitle).slice(0, 96),
+        closing: String(d.closing || workingProject.closing),
+        youtubeTitle: String(d.youtube_title || workingProject.announcementTitle).slice(0, 96),
         youtubeDescription: String(d.youtube_description || ''),
         instagramCaption: String(d.instagram_caption || ''),
         facebookCaption: String(d.facebook_caption || ''),
@@ -321,9 +381,9 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
         vttText,
         aiProviderUsed: res.provider,
         thumbnail: {
-          ...project.thumbnail,
-          headline: String(d.thumbnail_headline || d.podcast_title || project.announcementTitle),
-          keywordsBadge: String(d.thumbnail_keywords || project.thumbnail.keywordsBadge),
+          ...workingProject.thumbnail,
+          headline: String(d.thumbnail_headline || d.podcast_title || workingProject.announcementTitle),
+          keywordsBadge: String(d.thumbnail_keywords || workingProject.thumbnail.keywordsBadge),
         },
         status: 'script_ready',
         updatedAt: new Date().toISOString(),
@@ -737,24 +797,30 @@ export const PodcastCreatorEditorView: React.FC<PodcastCreatorEditorViewProps> =
         </div>
 
         {inputMode === 'library' && opportunities.length > 0 && (
-          <div className="flex flex-col sm:flex-row gap-2 bg-slate-50 border border-slate-200 p-3 rounded-xl">
+          <div className="flex flex-col sm:flex-row gap-2 bg-slate-50 border border-slate-200 p-3 rounded-xl overflow-hidden">
             <select
               value={selectedLibraryOppId}
               onChange={(e) => loadOpportunityIntoPodcast(e.target.value)}
-              className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="flex-1 min-w-0 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm truncate"
             >
-              {opportunities.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.title} ({o.locationDetails || 'India'})
-                </option>
-              ))}
+              {opportunities.map((o) => {
+                const badge =
+                  o.workflowStatus === 'approved'
+                    ? '✓ Approved'
+                    : o.workflowStatus.replace(/_/g, ' ');
+                return (
+                  <option key={o.id} value={o.id}>
+                    [{badge}] {o.title} ({o.locationDetails || 'India'})
+                  </option>
+                );
+              })}
             </select>
             <button
               type="button"
               onClick={() => loadOpportunityIntoPodcast(selectedLibraryOppId)}
-              className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-bold shrink-0"
+              className="rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-bold shrink-0 cursor-pointer"
             >
-              Load All Fields Automatically
+              Reload Details
             </button>
           </div>
         )}

@@ -1106,6 +1106,11 @@ export function App() {
                 setPosterInitialLang(lang);
                 setActiveTab('poster');
               }}
+              onOpenPodcastStudio={(oppId) => {
+                setSelectedOppId(oppId);
+                setActivePodcastId(undefined);
+                setActiveTab('podcast_create');
+              }}
             />
           )}
 
@@ -1287,7 +1292,7 @@ export function App() {
             activeTab === 'podcast_single' ||
             activeTab === 'podcast_two') && (
             <PodcastCreatorEditorView
-              key={`${activeTab}-${activePodcastId ?? 'new'}-${podcastTemplatePreset?.durationPreset ?? 'default'}`}
+              key={`${activeTab}-${activePodcastId ?? 'new'}-${selectedOppId ?? 'first'}-${podcastTemplatePreset?.durationPreset ?? 'default'}`}
               initialFormatLock={
                 activeTab === 'podcast_single'
                   ? 'single_presenter'
@@ -1297,6 +1302,8 @@ export function App() {
               }
               initialPreset={podcastTemplatePreset}
               opportunities={opportunities}
+              contentVersions={contentVersions}
+              selectedOpportunityId={selectedOppId}
               projects={podcastProjects}
               activeProjectId={activePodcastId}
               voiceSettings={podcastVoiceSettings}

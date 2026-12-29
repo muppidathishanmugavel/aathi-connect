@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   Image as ImageIcon,
+  Mic,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface ContentReviewViewProps {
     checklistConfirmed: boolean,
   ) => Promise<void>;
   onOpenPosterStudio: (oppId: string, lang: LanguageCode) => void;
+  onOpenPodcastStudio?: (oppId: string) => void;
 }
 
 const CONTENT_FIELDS: {
@@ -81,6 +83,7 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
   onSaveVersion,
   onRecordApproval,
   onOpenPosterStudio,
+  onOpenPodcastStudio,
 }) => {
   const activeOpp = useMemo(
     () =>
@@ -260,6 +263,17 @@ export const ContentReviewView: React.FC<ContentReviewViewProps> = ({
             <ImageIcon className="w-4 h-4" />
             Open Poster Studio
           </button>
+
+          {onOpenPodcastStudio && (
+            <button
+              type="button"
+              onClick={() => onOpenPodcastStudio(activeOpp.id)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Mic className="w-4 h-4" />
+              Create AI Podcast
+            </button>
+          )}
         </div>
       </div>
 
