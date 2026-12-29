@@ -311,7 +311,7 @@ export const VideoStudioView: React.FC<VideoStudioViewProps> = ({
     if (mode === 'ai_podcast') {
       const isSolo = podcastFormat === 'solo';
       const turns = customScript.trim()
-        ? parsePodcastTranscriptTurns(customScript, isSolo)
+        ? parsePodcastTranscriptTurns(customScript, isSolo, lang)
         : podcastTurns.length > 0
           ? podcastTurns
           : createLocalPodcastFallbackTurns({

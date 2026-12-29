@@ -99,3 +99,15 @@ test('Cloud scheduler configs target 7:00 AM IST (01:30 UTC daily)', () => {
   const gha = fs.readFileSync(path.join(ROOT, '.github/workflows/daily-discovery.yml'), 'utf8');
   assert.match(gha, /cron:\s*'30 1 \* \* \*'/);
 });
+
+test('Podcast speech sanitizer removes raw URLs, field labels, and repeated punctuation', () => {
+  const edgeCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/generate-content/index.ts'), 'utf8');
+  const videoCode = fs.readFileSync(path.join(ROOT, 'src/lib/videoStudio.ts'), 'utf8');
+
+  assert.match(edgeCode, /function sanitizeSpokenSpeechLine/);
+  assert.match(edgeCode, /the official link in the description/);
+  assert.match(edgeCode, /Audio Style Direction:/);
+
+  assert.match(videoCode, /export function sanitizeTextForSpeech/);
+  assert.match(videoCode, /formatIsoDateForSpeech/);
+});

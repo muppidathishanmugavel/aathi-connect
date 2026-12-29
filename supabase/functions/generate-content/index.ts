@@ -80,23 +80,76 @@ interface PodcastTurn {
   text: string;
 }
 
-function normalizePodcastTurns(raw: string, isSolo = false): PodcastTurn[] {
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function formatIsoDateForSpeech(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const monthIdx = Number(m[2]) - 1;
+  const month = MONTH_NAMES[monthIdx] ?? m[2];
+  return `${Number(m[3])} ${month} ${m[1]}`;
+}
+
+function sanitizeSpokenSpeechLine(line: string, langCode: string): string {
+  const isTa = langCode === 'ta';
+  let out = line
+    // Replace Telegram channel links before generic URL replacement
+    .replace(/(?:https?:\/\/)?t\.me\/[A-Za-z0-9_]+/gi, isTa ? 'நமது டெலிகிராம் சேனல்' : 'our Aathi Connect Telegram channel')
+    // Replace website URLs so TTS never spells letters/slashes
+    .replace(/https?:\/\/[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணைப்பு' : 'the official link in the description')
+    .replace(/\bwww\.[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணையதளம்' : 'the official website in the description')
+    // Remove hashtags & markdown/bullets/emojis
+    .replace(/#[A-Za-z0-9_\u0900-\u0DFF]+/g, ' ')
+    .replace(/[*•▪►→←|#_~`]+/g, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    // Strip robotic field labels so TTS speaks flowing sentences cleanly
+    .replace(
+      /\b(?:Title|Short Headline|Organisation|Organization|Category|Location|Region|Area|District|State|Date|Dates|Important Dates|Deadline|Last Date|Eligibility|Qualification|Age Limit|Fees|Fee|Benefit|Benefits|Official Source|Source|Application Link|Apply Link|Apply|Website|Link|Contact|Phone|Email|Note|Notes)\s*[:\-—]+/gi,
+      ' ',
+    )
+    .replace(
+      /(?:தலைப்பு|நிறுவனம்|வகை|இடம்|பகுதி|தேதி|முக்கிய தேதிகள்|கடைசி தேதி|தகுதி|கல்வித் தகுதி|வயது வரம்பு|கட்டணம்|பயன்|பயன்கள்|அதிகாரப்பூர்வ ஆதாரம்|இணைப்பு|விண்ணப்ப இணைப்பு|தொடர்பு)\s*[:\-—]+/g,
+      ' ',
+    )
+    // Convert YYYY-MM-DD dates into spoken dates
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => formatIsoDateForSpeech(d))
+    // Clean repeated dots/commas/dashes like "location,...., date.,,,,,..."
+    .replace(/([.,!?])[\s.,;:!?-]+/g, '$1 ')
+    .replace(/\.{2,}/g, '. ')
+    .replace(/,{2,}/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  out = out.replace(/^[,.;:\-–—\s]+/, '').trim();
+  return out;
+}
+
+function normalizePodcastTurns(raw: string, isSolo = false, langCode = 'en'): PodcastTurn[] {
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
-  return lines.map((line, idx) => {
-    if (isSolo) {
-      return { speaker: 'Host', text: line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, '').trim() };
-    }
-    const m = line.match(/^(Arjun|Divya|Host)\s*:\s*(.+)$/i);
-    if (m) {
-      const lower = m[1].toLowerCase();
-      const sp = lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun';
-      return { speaker: sp, text: m[2].trim() };
-    }
-    return { speaker: idx % 2 === 0 ? 'Arjun' : 'Divya', text: line };
-  });
+  return lines
+    .map((line, idx) => {
+      if (isSolo) {
+        const cleaned = sanitizeSpokenSpeechLine(line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, ''), langCode);
+        return { speaker: 'Host' as const, text: cleaned };
+      }
+      const m = line.match(/^(Arjun|Divya|Host)\s*:\s*(.+)$/i);
+      if (m) {
+        const lower = m[1].toLowerCase();
+        const sp = lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun';
+        return { speaker: sp as PodcastTurn['speaker'], text: sanitizeSpokenSpeechLine(m[2], langCode) };
+      }
+      return {
+        speaker: (idx % 2 === 0 ? 'Arjun' : 'Divya') as PodcastTurn['speaker'],
+        text: sanitizeSpokenSpeechLine(line, langCode),
+      };
+    })
+    .filter((t) => t.text.length > 0);
 }
 
 Deno.serve(async (req) => {
@@ -634,30 +687,32 @@ STRICT FACTUAL RULES:
       let scriptProvider = 'manual-transcript';
 
       if (body.customTranscript?.trim()) {
-        turns = normalizePodcastTurns(body.customTranscript, isSolo);
+        turns = normalizePodcastTurns(body.customTranscript, isSolo, targetCode);
         transcript = isSolo
           ? turns.map((t) => t.text).join('\n')
           : turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
       } else {
         const podcastPrompt = isSolo
-          ? `Create a warm, engaging SINGLE-PERSON (solo narrator) podcast monologue script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
-STRICT RULES:
-1. Split into 5 to 7 concise, natural spoken segments (~100-135 words total, ~40-55 seconds spoken) with speaker "Host".
-2. NEVER invent missing dates, fees, eligibility, or phone numbers, and NEVER say "Not mentioned", "Not specified", "Check official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field like deadline or fee is empty/missing, simply skip mentioning it and focus naturally on the details that ARE present.
-3. Preserve official organisation names, deadlines, fees, and mention Aathi Connect Telegram channel t.me/aathisidea once naturally at the end.
-4. Return STRICT JSON with exact keys:
+          ? `Write a warm, human, conversational SINGLE-PERSON podcast script in ${targetMeta.name} (${targetMeta.script} script) as if an experienced, friendly Indian radio presenter is talking directly to listeners in ${locationLabel}.
+STRICT SPOKEN SCRIPT RULES:
+1. Write 5 to 7 smooth, engaging spoken paragraphs (~105-140 words total, ~45 seconds spoken) under speaker "Host". Start with a relatable listener hook, then explain the opportunity, who it helps, benefits, and deadline naturally in storytelling sentences.
+2. NEVER read field headers or labels aloud (DO NOT write "Title:", "Location:", "Date:", "Deadline:", "Eligibility:", "Fees:", bullet points, hashtags, emojis, or ellipses "..."). Weave any date or location smoothly into normal speech (e.g., "Students across Tamil Nadu can apply before 31 January 2027").
+3. NEVER write URLs, domain links, slashes, or "t.me/aathisidea" in the spoken text — TTS spells links letter-by-letter! Instead, say naturally: "Click the official application link in the description or bio, and follow our Aathi Connect Telegram channel using the link in the description." (or its natural Tamil equivalent).
+4. NEVER invent missing dates, fees, eligibility, or phone numbers, and NEVER say "Not mentioned" or "Check official notification" — skip any empty field smoothly.
+5. Return STRICT JSON with exact keys:
    title (string), turns (array of {"speaker": "Host", "text": string}).
 
 Opportunity JSON:
 ${JSON.stringify(body.opportunity ?? {}, null, 2)}
 ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceContent, null, 2)}` : ''}`
-          : `Create a warm, natural 2-host public-awareness podcast script in ${targetMeta.name} (${targetMeta.script} script) explaining this verified opportunity for listeners in ${locationLabel}.
-HOSTS: "Arjun" (curious co-host asking practical questions) and "Divya" (clear, friendly host sharing verified answers).
-STRICT RULES:
-1. Keep total dialogue concise (6 to 8 short alternating turns, around 110-145 words total — roughly 45 to 60 seconds spoken).
-2. NEVER invent missing dates, fees, eligibility, or phone numbers, and NEVER say "Not mentioned", "Not specified", "Check official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field like deadline or fee is empty/missing, simply skip mentioning it and focus naturally on the details that ARE present.
-3. Preserve official organisation names, deadlines, fees, and mention Aathi Connect Telegram channel t.me/aathisidea once naturally at the end.
-4. Return STRICT JSON with exact keys:
+          : `Write a lively, natural 2-host conversational podcast script in ${targetMeta.name} (${targetMeta.script} script) for listeners in ${locationLabel}, sounding like two friendly Indian radio/YouTube hosts chatting naturally.
+HOSTS: "Arjun" (warm, curious co-host asking practical listener questions) and "Divya" (expressive, clear host giving helpful, conversational answers).
+STRICT SPOKEN SCRIPT RULES:
+1. Write 6 to 8 short conversational exchanges (~115-150 words total). Use everyday spoken phrasing, brief reactions ("Right!", "That's really helpful!"), and natural transitions — NOT a stiff bullet-list reading.
+2. NEVER include field headers or labels ("Title:", "Location:", "Date:", "Deadline:", "Eligibility:", "Fees:", hashtags, emojis, bullets, or "..."). Speak any dates and places smoothly inside complete sentences.
+3. NEVER write raw URLs, slashes, emails, or "t.me/aathisidea" inside spoken lines! Tell listeners naturally to click the official application link in the description/bio and join the Aathi Connect Telegram channel via the link below.
+4. NEVER invent missing facts, and NEVER say "Not mentioned" or "Check official notification" — simply omit missing fields.
+5. Return STRICT JSON with exact keys:
    title (string), turns (array of {"speaker": "Arjun" | "Divya", "text": string}).
 
 Opportunity JSON:
@@ -668,7 +723,7 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
           serviceClient,
           purpose: 'content',
           prompt: podcastPrompt,
-          temperature: 0.35,
+          temperature: 0.5,
           settings,
           keys,
         });
@@ -681,8 +736,9 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
           turns = parsedScript.turns
             .map((item, idx) => {
               const obj = item as { speaker?: string; text?: string };
+              const cleanedLine = sanitizeSpokenSpeechLine(String(obj.text ?? ''), targetCode);
               if (isSolo) {
-                return { speaker: 'Host' as const, text: String(obj.text ?? '').trim() };
+                return { speaker: 'Host' as const, text: cleanedLine };
               }
               const sp = String(obj.speaker ?? '').toLowerCase().includes('divya')
                 ? 'Divya'
@@ -691,12 +747,12 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
                   : idx % 2 === 0
                     ? 'Arjun'
                     : 'Divya';
-              return { speaker: sp as 'Arjun' | 'Divya', text: String(obj.text ?? '').trim() };
+              return { speaker: sp as 'Arjun' | 'Divya', text: cleanedLine };
             })
             .filter((t) => t.text.length > 0);
         }
         if (turns.length === 0 && typeof parsedScript.transcript === 'string') {
-          turns = normalizePodcastTurns(parsedScript.transcript, isSolo);
+          turns = normalizePodcastTurns(parsedScript.transcript, isSolo, targetCode);
         }
         transcript = isSolo
           ? turns.map((t) => t.text).join('\n')
@@ -731,8 +787,8 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
             };
 
         const ttsPromptText = isSolo
-          ? `Read aloud this warm, clear, engaging solo podcast episode in ${targetMeta.name}:\n\n${transcript}`
-          : `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`;
+          ? `Audio Style Direction: Speak as an authentic, warm, confident, friendly Indian radio host / YouTube educator in ${targetMeta.name} talking naturally to a friend. Use expressive human intonation, natural breath pauses between sentences, gentle enthusiasm for helpful details, and ZERO robotic monotone. Read ONLY the spoken lines naturally:\n\n${transcript}`
+          : `Audio Style Direction: Perform a lively, authentic, conversational Indian podcast dialogue between Arjun and Divya in ${targetMeta.name}. Both hosts sound warm, approachable, and natural like real FM radio presenters — expressive pacing, conversational rhythm, zero monotone or robotic stiffness. Read ONLY the dialogue:\n\n${transcript}`;
 
         for (const ttsModel of ttsModels) {
           const ttsRes = await fetch(

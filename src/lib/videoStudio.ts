@@ -55,7 +55,50 @@ export function pcm16Base64ToWavBlob(base64Pcm: string, sampleRate = 24000): Blo
   return new Blob([header, pcmBytes], { type: 'audio/wav' });
 }
 
-export function parsePodcastTranscriptTurns(raw: string, isSolo = false): PodcastDialogueTurn[] {
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+export function formatIsoDateForSpeech(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const month = MONTH_NAMES[Number(m[2]) - 1] ?? m[2];
+  return `${Number(m[3])} ${month} ${m[1]}`;
+}
+
+/** Cleans URLs, section labels, repeated punctuation, emojis, and markdown so voices never sound robotic or spell links aloud. */
+export function sanitizeTextForSpeech(raw: string, langCode: LanguageCode = 'en'): string {
+  const isTa = langCode === 'ta';
+  return raw
+    .replace(/(?:https?:\/\/)?t\.me\/[A-Za-z0-9_]+/gi, isTa ? 'நமது டெலிகிராம் சேனல்' : 'our Aathi Connect Telegram channel')
+    .replace(/https?:\/\/[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணைப்பு' : 'the official link in the description')
+    .replace(/\bwww\.[^\s)>"']+/gi, isTa ? 'விளக்கத்தில் உள்ள அதிகாரப்பூர்வ இணையதளம்' : 'the official website in the description')
+    .replace(/#[A-Za-z0-9_\u0900-\u0DFF]+/g, ' ')
+    .replace(/[*•▪►→←|#_~`]+/g, ' ')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(
+      /\b(?:Title|Short Headline|Organisation|Organization|Category|Location|Region|Area|District|State|Date|Dates|Important Dates|Deadline|Last Date|Eligibility|Qualification|Age Limit|Fees|Fee|Benefit|Benefits|Official Source|Source|Application Link|Apply Link|Apply|Website|Link|Contact|Phone|Email|Note|Notes)\s*[:\-—]+/gi,
+      ' ',
+    )
+    .replace(
+      /(?:தலைப்பு|நிறுவனம்|வகை|இடம்|பகுதி|தேதி|முக்கிய தேதிகள்|கடைசி தேதி|தகுதி|கல்வித் தகுதி|வயது வரம்பு|கட்டணம்|பயன்|பயன்கள்|அதிகாரப்பூர்வ ஆதாரம்|இணைப்பு|விண்ணப்ப இணைப்பு|தொடர்பு)\s*[:\-—]+/g,
+      ' ',
+    )
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => formatIsoDateForSpeech(d))
+    .replace(/([.,!?])[\s.,;:!?-]+/g, '$1 ')
+    .replace(/\.{2,}/g, '. ')
+    .replace(/,{2,}/g, ', ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[,.;:\-–—\s]+/, '')
+    .trim();
+}
+
+export function parsePodcastTranscriptTurns(
+  raw: string,
+  isSolo = false,
+  langCode: LanguageCode = 'en',
+): PodcastDialogueTurn[] {
   return raw
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -63,20 +106,24 @@ export function parsePodcastTranscriptTurns(raw: string, isSolo = false): Podcas
     .map((line, idx) => {
       if (isSolo) {
         return {
-          speaker: 'Host',
-          text: line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, '').trim(),
+          speaker: 'Host' as const,
+          text: sanitizeTextForSpeech(line.replace(/^(?:Host|Arjun|Divya)\s*:\s*/i, ''), langCode),
         };
       }
       const m = line.match(/^(Arjun|Divya|Host)\s*:\s*(.+)$/i);
       if (m) {
         const lower = m[1].toLowerCase();
         return {
-          speaker: lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun',
-          text: m[2].trim(),
+          speaker: (lower === 'divya' ? 'Divya' : lower === 'host' ? 'Host' : 'Arjun') as PodcastDialogueTurn['speaker'],
+          text: sanitizeTextForSpeech(m[2], langCode),
         };
       }
-      return { speaker: idx % 2 === 0 ? 'Arjun' : 'Divya', text: line };
-    });
+      return {
+        speaker: (idx % 2 === 0 ? 'Arjun' : 'Divya') as PodcastDialogueTurn['speaker'],
+        text: sanitizeTextForSpeech(line, langCode),
+      };
+    })
+    .filter((t) => t.text.length > 0);
 }
 
 export function createLocalPodcastFallbackTurns(params: {
@@ -89,24 +136,30 @@ export function createLocalPodcastFallbackTurns(params: {
   lang: LanguageCode;
   podcastFormat?: 'two_host' | 'solo';
 }): PodcastDialogueTurn[] {
+  const cleanTitle = sanitizeTextForSpeech(params.title, params.lang);
+  const cleanOrg = sanitizeTextForSpeech(params.organisation, params.lang);
+  const cleanDetails = sanitizeTextForSpeech(params.details, params.lang).slice(0, 175);
+  const cleanElig = sanitizeTextForSpeech(params.eligibility, params.lang);
+  const spokenDeadline = params.deadline ? formatIsoDateForSpeech(sanitizeTextForSpeech(params.deadline, params.lang)) : '';
+
   if (params.podcastFormat === 'solo') {
     if (params.lang === 'ta') {
       const segments: PodcastDialogueTurn[] = [
         {
           speaker: 'Host',
-          text: `வணக்கம் நண்பர்களே! இன்று ${params.title} பற்றிய முக்கிய அறிவிப்பைப் பார்க்கலாம்.`,
+          text: `வணக்கம் நண்பர்களே! இன்று நாம் பார்க்கவிருக்கும் முக்கியமான வாய்ப்பு ${cleanTitle}.`,
         },
         {
           speaker: 'Host',
-          text: `${params.organisation ? `இதை ${params.organisation} வெளியிட்டுள்ளது. ` : ''}${params.details.slice(0, 160)}`,
+          text: `${cleanOrg ? `இதை ${cleanOrg} அறிவித்துள்ளது. ` : ''}${cleanDetails}`,
         },
       ];
-      if (params.eligibility || params.deadline) {
+      if (cleanElig || spokenDeadline) {
         segments.push({
           speaker: 'Host',
           text: [
-            params.eligibility ? `தகுதி: ${params.eligibility}.` : '',
-            params.deadline ? `கடைசி தேதி: ${params.deadline}.` : '',
+            cleanElig ? `${cleanElig} உள்ளவர்கள் இதில் கலந்துகொள்ளலாம்.` : '',
+            spokenDeadline ? `${spokenDeadline} தேதிக்குள் விண்ணப்பித்து விடுங்கள்.` : '',
           ]
             .filter(Boolean)
             .join(' '),
@@ -114,26 +167,26 @@ export function createLocalPodcastFallbackTurns(params: {
       }
       segments.push({
         speaker: 'Host',
-        text: `${params.applyUrl ? `${params.applyUrl} வழியாக விண்ணப்பிக்கலாம். ` : ''}மேலும் உடனடி வாய்ப்புகளுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்.`,
+        text: 'விண்ணப்பிப்பதற்கான அதிகாரப்பூர்வ லிங்க் கீழே உள்ள விளக்கத்தில் கொடுக்கப்பட்டுள்ளது. இதுபோன்ற பயனுள்ள தகவல்களுக்கு நமது டெலிகிராம் சேனலிலும் இணையுங்கள்.',
       });
       return segments;
     }
     const segments: PodcastDialogueTurn[] = [
       {
         speaker: 'Host',
-        text: `Hello everyone! Today let's look at ${params.title}.`,
+        text: `Hello everyone! Here is an important update you shouldn't miss about ${cleanTitle}.`,
       },
       {
         speaker: 'Host',
-        text: `${params.organisation ? `Announced by ${params.organisation}. ` : ''}${params.details.slice(0, 160)}`,
+        text: `${cleanOrg ? `Shared by ${cleanOrg}, ` : ''}${cleanDetails}`,
       },
     ];
-    if (params.eligibility || params.deadline) {
+    if (cleanElig || spokenDeadline) {
       segments.push({
         speaker: 'Host',
         text: [
-          params.eligibility ? `Eligibility: ${params.eligibility}.` : '',
-          params.deadline ? `Deadline: ${params.deadline}.` : '',
+          cleanElig ? `If you meet ${cleanElig}, you can apply right away.` : '',
+          spokenDeadline ? `Make sure to submit your application before ${spokenDeadline}.` : '',
         ]
           .filter(Boolean)
           .join(' '),
@@ -141,7 +194,7 @@ export function createLocalPodcastFallbackTurns(params: {
     }
     segments.push({
       speaker: 'Host',
-      text: `${params.applyUrl ? `Apply at ${params.applyUrl}. ` : ''}Join our Telegram channel t.me/aathisidea for verified daily updates!`,
+      text: 'Just tap the official link in the description or bio to apply, and join our Aathi Connect Telegram channel for verified updates.',
     });
     return segments;
   }
@@ -150,24 +203,24 @@ export function createLocalPodcastFallbackTurns(params: {
     const turns: PodcastDialogueTurn[] = [
       {
         speaker: 'Arjun',
-        text: `வணக்கம் நேயர்களே! இன்று ${params.title} பற்றிய முக்கிய தகவலை பார்க்கப்போகிறோம்.`,
+        text: `வணக்கம் நேயர்களே! இன்று ${cleanTitle} பற்றித் தெரிந்துகொள்ளப் போகிறோம்.`,
       },
       {
         speaker: 'Divya',
-        text: `${params.organisation ? `இதை ${params.organisation} அறிவித்துள்ளது. ` : ''}${params.details.slice(0, 150)}`,
+        text: `${cleanOrg ? `ஆமாம் அர்ஜுன், இதை ${cleanOrg} அறிவித்துள்ளது. ` : ''}${cleanDetails}`,
       },
     ];
-    if (params.eligibility || params.deadline) {
+    if (cleanElig || spokenDeadline) {
       turns.push(
         {
           speaker: 'Arjun',
-          text: 'இதில் முக்கிய தகுதி மற்றும் விவரங்கள் என்ன?',
+          text: 'இதற்கு யார் விண்ணப்பிக்கலாம், கடைசி தேதி என்ன?',
         },
         {
           speaker: 'Divya',
           text: [
-            params.eligibility ? `தகுதி: ${params.eligibility}.` : '',
-            params.deadline ? `கடைசி தேதி: ${params.deadline}.` : '',
+            cleanElig ? `${cleanElig} உள்ளவர்கள் விண்ணப்பிக்கலாம்.` : '',
+            spokenDeadline ? `விண்ணப்பிக்க கடைசி தேதி ${spokenDeadline}.` : '',
           ]
             .filter(Boolean)
             .join(' '),
@@ -177,11 +230,11 @@ export function createLocalPodcastFallbackTurns(params: {
     turns.push(
       {
         speaker: 'Arjun',
-        text: 'விண்ணப்பிக்க விரும்புவோர் எங்கே பார்க்க வேண்டும்?',
+        text: 'விண்ணப்பிக்க விரும்புவோர் லிங்கை எங்கே பார்ப்பது?',
       },
       {
         speaker: 'Divya',
-        text: `${params.applyUrl ? `${params.applyUrl} இணையதளத்தில் விண்ணப்பிக்கலாம். ` : ''}மேலும் உடனடி தகவல்களுக்கு Telegram-ல் t.me/aathisidea சேனலில் இணையுங்கள்!`,
+        text: 'கீழே உள்ள விளக்கத்தில் அதிகாரப்பூர்வ லிங்க் உள்ளது, அதை கிளிக் செய்து விண்ணப்பிக்கலாம். மேலும் இதுபோன்ற தகவல்களுக்கு நமது டெலிகிராம் சேனலில் இணையுங்கள்!',
       },
     );
     return turns;
@@ -190,24 +243,24 @@ export function createLocalPodcastFallbackTurns(params: {
   const turns: PodcastDialogueTurn[] = [
     {
       speaker: 'Arjun',
-      text: `Welcome to Aathi Connect! Today we are breaking down ${params.title}.`,
+      text: `Hey everyone, welcome back! Today we are talking about ${cleanTitle}.`,
     },
     {
       speaker: 'Divya',
-      text: `${params.organisation ? `This comes from ${params.organisation}. ` : ''}${params.details.slice(0, 150)}`,
+      text: `${cleanOrg ? `This opportunity comes from ${cleanOrg}. ` : ''}${cleanDetails}`,
     },
   ];
-  if (params.eligibility || params.deadline) {
+  if (cleanElig || spokenDeadline) {
     turns.push(
       {
         speaker: 'Arjun',
-        text: 'What are the key requirements and dates?',
+        text: 'That sounds really useful! Who can apply and when does it close?',
       },
       {
         speaker: 'Divya',
         text: [
-          params.eligibility ? `Eligibility: ${params.eligibility}.` : '',
-          params.deadline ? `Deadline: ${params.deadline}.` : '',
+          cleanElig ? `Anyone with ${cleanElig} is eligible.` : '',
+          spokenDeadline ? `Applications stay open until ${spokenDeadline}.` : '',
         ]
           .filter(Boolean)
           .join(' '),
@@ -217,11 +270,11 @@ export function createLocalPodcastFallbackTurns(params: {
   turns.push(
     {
       speaker: 'Arjun',
-      text: 'How can listeners apply or stay updated?',
+      text: 'And where do listeners go to apply directly?',
     },
     {
       speaker: 'Divya',
-      text: `${params.applyUrl ? `Visit ${params.applyUrl} to apply. ` : ''}Join our Telegram channel t.me/aathisidea for verified daily updates!`,
+      text: 'Just click the official link in the description or bio, and follow our Aathi Connect Telegram channel for verified daily alerts!',
     },
   );
   return turns;
@@ -573,7 +626,8 @@ export function previewWebSpeech(options: {
 }): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   window.speechSynthesis.cancel();
-  const utter = new SpeechSynthesisUtterance(options.text);
+  const cleanedText = sanitizeTextForSpeech(options.text, options.langCode);
+  const utter = new SpeechSynthesisUtterance(cleanedText);
   utter.lang = `${options.langCode}-IN`;
   utter.rate = options.rate ?? 0.95;
   utter.pitch = options.pitch ?? 1.0;
