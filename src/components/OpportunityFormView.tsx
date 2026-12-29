@@ -11,6 +11,7 @@ import {
 import { ALL_LANGUAGES, CORE_LANGUAGE_CODES, CORE_LANGUAGES } from '../data/indianLanguages';
 import { INDIAN_STATES, getLocationRecommendation } from '../data/indianStates';
 import { CATEGORY_LABELS, WRITING_STYLE_LABELS } from '../data/uiStrings';
+import { automationService } from '../lib/automationService';
 import { cleanMarkdownInline, parseRawOpportunityWithAi } from '../lib/contentGenerator';
 import {
   detectMissingOpportunityFields,
@@ -246,6 +247,50 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
   async function applyExtractedHints(doc: SourceDocument) {
     if (!doc.extractedText.trim()) return;
     await handleParseRawInput(doc.extractedText, doc.fileName);
+  }
+
+  async function extractImageViaVisionAi(doc: SourceDocument) {
+    if (!doc.previewDataUrl) return;
+    setError(null);
+    setBusyMessage(`Reading text & details from "${doc.fileName}" via Vision AI…`);
+    try {
+      const res = await automationService.extractImageWithVision(doc.previewDataUrl);
+      const data = res.data ?? {};
+      const validCats = new Set(Object.keys(CATEGORY_LABELS));
+      const cat =
+        typeof data.category === 'string' && validCats.has(data.category)
+          ? (data.category as OpportunityCategory)
+          : form.category;
+      const tags = Array.isArray(data.tags) ? data.tags.map((t) => String(t).replace(/^#/, '')) : [];
+      setForm((prev) => ({
+        ...prev,
+        title: String(data.title ?? '').trim() || prev.title,
+        organisationName: String(data.organisationName ?? '').trim() || prev.organisationName,
+        category: cat,
+        description: String(data.description ?? data.extractedText ?? '').trim() || prev.description,
+        sourceUrl: String(data.sourceUrl ?? '').trim() || prev.sourceUrl,
+        applicationUrl: String(data.applicationUrl ?? '').trim() || prev.applicationUrl,
+        eligibility: String(data.eligibility ?? '').trim() || prev.eligibility,
+        ageLimit: String(data.ageLimit ?? '').trim() || prev.ageLimit,
+        qualification: String(data.qualification ?? '').trim() || prev.qualification,
+        fees: String(data.fees ?? '').trim() || prev.fees,
+        importantDates: String(data.importantDates ?? '').trim() || prev.importantDates,
+        applicationDeadline: String(data.applicationDeadline ?? '').trim() || prev.applicationDeadline,
+        benefits: String(data.benefits ?? '').trim() || prev.benefits,
+        requiredDocuments: String(data.requiredDocuments ?? '').trim() || prev.requiredDocuments,
+        contactPerson: String(data.contactPerson ?? '').trim() || prev.contactPerson,
+        contactMobile: String(data.contactMobile ?? '').trim() || prev.contactMobile,
+        contactEmail: String(data.contactEmail ?? '').trim() || prev.contactEmail,
+        locationDetails: String(data.locationDetails ?? '').trim() || prev.locationDetails,
+        manualTrendingKeywords: tags.length ? Array.from(new Set([...(prev.manualTrendingKeywords ?? []), ...tags])) : prev.manualTrendingKeywords,
+        updatedAt: new Date().toISOString(),
+      }));
+      setHintNotice(`Extracted image details from "${doc.fileName}" via ${res.provider}. Verify every field below.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Vision AI extraction failed.');
+    } finally {
+      setBusyMessage(null);
+    }
   }
 
   function loadTestSample() {
@@ -668,18 +713,18 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
       <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="font-bold text-slate-900 text-sm">3. Supporting Documents (PDF, Images, Text)</h3>
+            <h3 className="font-bold text-slate-900 text-sm">3. Supporting Documents (PDF, Word .docx, Images, Text)</h3>
             <p className="text-xs text-slate-500">
-              Client-side PDF text extraction works even offline. Max 15 MB per file.
+              Client-side PDF & Word (.docx) extraction works offline; images support Vision AI OCR. Max 15 MB per file.
             </p>
           </div>
           <label className="inline-flex items-center gap-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-semibold text-xs px-3.5 py-2 rounded-xl cursor-pointer">
             <FileUp className="w-4 h-4" />
-            Upload PDF / Image / Doc
+            Upload PDF / Word / Image
             <input
               type="file"
               multiple
-              accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp"
+              accept=".pdf,.docx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp"
               onChange={handleFileUpload}
               className="hidden"
             />
@@ -698,6 +743,16 @@ export const OpportunityFormView: React.FC<OpportunityFormViewProps> = ({
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
+                    {doc.previewDataUrl && isOnline && canUseEdgeAi && (
+                      <button
+                        type="button"
+                        onClick={() => void extractImageViaVisionAi(doc)}
+                        disabled={Boolean(busyMessage)}
+                        className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-indigo-700 text-white hover:bg-indigo-800 cursor-pointer disabled:opacity-50"
+                      >
+                        Extract via Vision AI
+                      </button>
+                    )}
                     {doc.extractedText && (
                       <button
                         type="button"

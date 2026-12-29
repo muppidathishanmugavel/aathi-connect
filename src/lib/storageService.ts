@@ -274,12 +274,13 @@ export const storageService = {
 
     if (mode === 'supabase' && supabase && isOnline) {
       try {
-        const [oppRes, verRes, posterRes, appRes, jobRes, logRes, vidRes, polRes, chkRes] =
+        const [oppRes, verRes, posterRes, appRes, accRes, jobRes, logRes, vidRes, polRes, chkRes] =
           await Promise.all([
             supabase.from('opportunities').select('*').order('updated_at', { ascending: false }),
             supabase.from('content_versions').select('*').order('updated_at', { ascending: false }),
             supabase.from('generated_posters').select('*').order('updated_at', { ascending: false }),
             supabase.from('content_approvals').select('*').order('created_at', { ascending: false }),
+            supabase.from('social_accounts').select('*').order('updated_at', { ascending: true }),
             supabase.from('publishing_jobs').select('*').order('updated_at', { ascending: false }),
             supabase.from('publishing_logs').select('*').order('created_at', { ascending: false }),
             supabase.from('video_projects').select('*').order('updated_at', { ascending: false }),
@@ -372,21 +373,56 @@ export const storageService = {
               opportunityId: j.opportunity_id,
               contentVersionId: j.content_version_id ?? undefined,
               posterId: j.poster_id ?? undefined,
+              socialAccountId: j.social_account_id ?? localMatch?.socialAccountId,
               platform: j.platform,
               locationLabel: j.location_label,
               languageCode: j.language_code,
               formatType: j.format_type,
               dedupeKey: j.dedupe_key,
               status: j.status,
-              scheduledFor: localMatch?.scheduledFor,
-              youtubeVisibility: localMatch?.youtubeVisibility,
+              scheduledFor: j.scheduled_for ?? localMatch?.scheduledFor,
+              youtubeVisibility: (j.youtube_visibility as PublishingJob['youtubeVisibility']) ?? localMatch?.youtubeVisibility,
+              retryCount: j.retry_count ?? localMatch?.retryCount ?? 0,
               externalPostId: j.external_post_id ?? undefined,
+              targetUrl: j.target_url ?? localMatch?.targetUrl,
               errorMessage: j.error_message ?? undefined,
               createdAt: j.created_at,
               updatedAt: j.updated_at,
             };
           });
           for (const jb of remoteJobs) await offlineDb.savePublishingJob(jb);
+
+          const remoteAccounts: SocialAccount[] = (accRes.data ?? []).map((a) => {
+            const defMatch = DEFAULT_SOCIAL_ACCOUNTS.find(
+              (d) => d.id === a.id || (d.platform === a.platform && d.externalAccountId === a.external_account_id),
+            );
+            return {
+              id: a.id,
+              platform: a.platform,
+              accountLabel: a.account_label,
+              accountHandle: a.account_handle ?? undefined,
+              externalAccountId: a.external_account_id,
+              profileUrl: a.profile_url ?? defMatch?.profileUrl ?? '',
+              secretAlias: a.secret_alias ?? 'default',
+              defaultLanguage: a.default_language ?? 'en',
+              isActive: a.is_active ?? true,
+              connectionStatus: a.connection_status,
+              scopes: a.scopes ?? [],
+              requirementNote: defMatch?.requirementNote ?? `${a.platform} official publishing integration`,
+              connectedAt: a.connected_at ?? undefined,
+              lastVerifiedAt: a.last_verified_at ?? undefined,
+              updatedAt: a.updated_at,
+            };
+          });
+          const mergedAccounts =
+            remoteAccounts.length > 0
+              ? [
+                  ...remoteAccounts,
+                  ...seededAccounts.filter(
+                    (s) => !remoteAccounts.some((r) => r.id === s.id || (r.platform === s.platform && r.secretAlias === (s.secretAlias ?? 'default'))),
+                  ),
+                ]
+              : seededAccounts;
 
           const remoteLogs: PublishingLog[] = (logRes.data ?? []).map((lg) => ({
             id: lg.id,
@@ -459,7 +495,7 @@ export const storageService = {
             contentVersions: remoteVersions.length > 0 ? remoteVersions : localVersions,
             posters: remotePosters.length > 0 ? remotePosters : localPosters,
             approvals: remoteApprovals.length > 0 ? remoteApprovals : localApprovals,
-            socialAccounts: seededAccounts,
+            socialAccounts: mergedAccounts,
             publishingJobs: remoteJobs.length > 0 ? remoteJobs : localJobs,
             publishingLogs: remoteLogs.length > 0 ? remoteLogs : localLogs,
             videoProjects: remoteVideos.length > 0 ? remoteVideos : localVideos,
@@ -594,11 +630,17 @@ export const storageService = {
         id: account.id,
         platform: account.platform,
         account_label: account.accountLabel,
+        account_handle: account.accountHandle ?? null,
         external_account_id: account.externalAccountId,
+        profile_url: account.profileUrl ?? null,
+        secret_alias: account.secretAlias ?? 'default',
+        default_language: account.defaultLanguage ?? 'en',
+        is_active: account.isActive ?? true,
         connection_status: account.connectionStatus,
         scopes: account.scopes,
         connected_by: userId ?? null,
         connected_at: account.connectedAt ?? null,
+        last_verified_at: account.lastVerifiedAt ?? null,
         updated_at: account.updatedAt,
       });
     }
@@ -612,13 +654,18 @@ export const storageService = {
         opportunity_id: job.opportunityId,
         content_version_id: job.contentVersionId ?? null,
         poster_id: job.posterId ?? null,
+        social_account_id: job.socialAccountId ?? null,
         platform: job.platform,
         location_label: job.locationLabel,
         language_code: job.languageCode,
         format_type: job.formatType,
         dedupe_key: job.dedupeKey,
         status: job.status,
+        scheduled_for: job.scheduledFor ?? null,
+        youtube_visibility: job.youtubeVisibility ?? null,
+        retry_count: job.retryCount ?? 0,
         external_post_id: job.externalPostId ?? null,
+        target_url: job.targetUrl ?? null,
         error_message: job.errorMessage ?? null,
         updated_at: job.updatedAt,
       });

@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { detectLanguageFromText } from '../data/indianLanguages';
@@ -15,6 +16,7 @@ const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 
 const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'text/plain',
   'text/markdown',
   'text/csv',
@@ -31,11 +33,38 @@ export function validateUploadFile(file: File): string | null {
     return `"${file.name}" exceeds the 15 MB file size limit.`;
   }
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  const allowedByExt = ['pdf', 'txt', 'md', 'csv', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
+  const allowedByExt = ['pdf', 'docx', 'txt', 'md', 'csv', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
   if (!ALLOWED_MIME_TYPES.has(file.type) && !allowedByExt) {
-    return `"${file.name}" has an unsupported format. Allowed: PDF, TXT, MD, CSV, PNG, JPG, WEBP.`;
+    return `"${file.name}" has an unsupported format. Allowed: PDF, DOCX, TXT, MD, CSV, PNG, JPG, WEBP.`;
   }
   return null;
+}
+
+async function extractDocxText(file: File): Promise<{ text: string; status: SourceDocument['extractionStatus'] }> {
+  try {
+    const buffer = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buffer);
+    const docFile = zip.file('word/document.xml');
+    if (!docFile) {
+      return { text: '', status: 'failed' };
+    }
+    const xml = await docFile.async('string');
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xml, 'application/xml');
+    const paragraphs = Array.from(doc.getElementsByTagName('w:p'));
+    const lines = paragraphs
+      .map((p) =>
+        Array.from(p.getElementsByTagName('w:t'))
+          .map((t) => t.textContent ?? '')
+          .join(''),
+      )
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const text = lines.join('\n').trim();
+    return { text, status: text ? 'extracted' : 'partial' };
+  } catch {
+    return { text: '', status: 'failed' };
+  }
 }
 
 async function extractPdfText(file: File): Promise<{ text: string; status: SourceDocument['extractionStatus'] }> {
@@ -89,6 +118,9 @@ export async function processUploadedDocument(file: File): Promise<SourceDocumen
 
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const isPdf = file.type === 'application/pdf' || ext === 'pdf';
+  const isDocx =
+    file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    ext === 'docx';
   const isImage = file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
   const isText = file.type.startsWith('text/') || ['txt', 'md', 'csv'].includes(ext);
 
@@ -98,6 +130,10 @@ export async function processUploadedDocument(file: File): Promise<SourceDocumen
 
   if (isPdf) {
     const res = await extractPdfText(file);
+    extractedText = res.text;
+    extractionStatus = res.status;
+  } else if (isDocx) {
+    const res = await extractDocxText(file);
     extractedText = res.text;
     extractionStatus = res.status;
   } else if (isText) {

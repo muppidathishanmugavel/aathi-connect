@@ -1,28 +1,46 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertOctagon,
+  BarChart3,
+  Bell,
+  Bot,
   Calendar,
+  Camera,
   CheckSquare,
+  Clock,
+  Cpu,
   Download,
   FilePlus2,
   Film,
   FolderKanban,
+  Globe,
   Hash,
   Image as ImageIcon,
   Languages,
   LayoutDashboard,
   LogOut,
   MapPin,
+  Radar,
   Scale,
+  SearchCheck,
   Send,
   Settings,
+  Sparkles,
+  Tv,
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { AiContentGeneratorView } from './components/AiContentGeneratorView';
+import { AiSettingsView } from './components/AiSettingsView';
+import { AnalyticsCostView } from './components/AnalyticsCostView';
 import { AuthGate } from './components/AuthGate';
+import { AutomationSettingsView } from './components/AutomationSettingsView';
 import { ContentCalendarView } from './components/ContentCalendarView';
 import { ContentLibraryView } from './components/ContentLibraryView';
 import { ContentReviewView } from './components/ContentReviewView';
+import { DailyDiscoveryView } from './components/DailyDiscoveryView';
 import { DashboardView } from './components/DashboardView';
+import { ErrorLogsView } from './components/ErrorLogsView';
 import { HashtagExplorerView } from './components/HashtagExplorerView';
 import { LocationManagerView } from './components/LocationManagerView';
 import { OpportunityFormView } from './components/OpportunityFormView';
@@ -30,11 +48,19 @@ import { PolicyComplianceView } from './components/PolicyComplianceView';
 import { PosterStudioView } from './components/PosterStudioView';
 import { PublishingCentreView } from './components/PublishingCentreView';
 import { SettingsRoadmapView } from './components/SettingsRoadmapView';
+import { SocialChannelsView } from './components/SocialChannelsView';
 import { TranslationCentreView } from './components/TranslationCentreView';
 import { VideoStudioView } from './components/VideoStudioView';
 import { AATHI_PROFILES, UI_COPY } from './data/uiStrings';
+import {
+  automationService,
+  DEFAULT_AI_PROVIDER_SETTINGS,
+  DEFAULT_AUTOMATION_SETTINGS,
+} from './lib/automationService';
 import { generateContentWithFallback } from './lib/contentGenerator';
+import { emitStudioNotification } from './lib/notifications';
 import { offlineDb } from './lib/offlineDb';
+import { createDefaultPosterProject } from './lib/posterEngine';
 import {
   DEFAULT_POLICY_REFERENCES,
   DEFAULT_SOCIAL_ACCOUNTS,
@@ -42,36 +68,78 @@ import {
 } from './lib/storageService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import type {
+  AiProviderSettings,
   ApprovalRecord,
   AuthSession,
+  AutomationLog,
+  AutomationSettings,
   ContentVersion,
   LanguageCode,
+  NotificationLog,
   Opportunity,
+  OpportunityCategory,
   PlatformPolicyRef,
   PolicyCheckRecord,
+  PosterDesignStyle,
   PosterProject,
   PublishingJob,
   PublishingLog,
+  ResearchCandidate,
+  ResearchEvidence,
+  ResearchRun,
+  ResearchSource,
   SocialAccount,
   UILanguage,
   UsageStats,
   VideoProject,
 } from './types/studio';
 
-type ActiveTab =
+export type ActiveTab =
   | 'dashboard'
   | 'create'
+  | 'discovery'
+  | 'research_results'
+  | 'ai_generator'
   | 'translations'
-  | 'locations'
-  | 'hashtags'
-  | 'review'
   | 'poster'
   | 'videos'
+  | 'hashtags'
+  | 'locations'
+  | 'youtube_channels'
+  | 'facebook_pages'
+  | 'instagram_accounts'
+  | 'review'
   | 'publishing'
   | 'calendar'
-  | 'policy'
+  | 'analytics'
+  | 'groq_settings'
+  | 'ai_settings'
+  | 'automation_settings'
   | 'library'
+  | 'error_logs'
+  | 'policy'
   | 'settings';
+
+function pickStyleForCategory(category: OpportunityCategory): PosterDesignStyle {
+  switch (category) {
+    case 'government_scheme':
+      return 'government';
+    case 'scholarship_education':
+    case 'free_course_training':
+      return 'education';
+    case 'youth_programme_event':
+    case 'internship_apprenticeship':
+      return 'youth';
+    case 'job_recruitment':
+      return 'corporate';
+    case 'skill_development':
+      return 'modern';
+    case 'career_guidance':
+      return 'professional';
+    default:
+      return 'modern';
+  }
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -96,6 +164,18 @@ export function App() {
   const [platformPolicies, setPlatformPolicies] =
     useState<PlatformPolicyRef[]>(DEFAULT_POLICY_REFERENCES);
   const [policyChecks, setPolicyChecks] = useState<PolicyCheckRecord[]>([]);
+
+  // Automation, Groq, Discovery & Notifications State
+  const [aiSettings, setAiSettings] = useState<AiProviderSettings>(DEFAULT_AI_PROVIDER_SETTINGS);
+  const [automationSettings, setAutomationSettings] = useState<AutomationSettings>(
+    DEFAULT_AUTOMATION_SETTINGS,
+  );
+  const [researchSources, setResearchSources] = useState<ResearchSource[]>([]);
+  const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
+  const [researchCandidates, setResearchCandidates] = useState<ResearchCandidate[]>([]);
+  const [researchEvidence, setResearchEvidence] = useState<ResearchEvidence[]>([]);
+  const [automationLogs, setAutomationLogs] = useState<AutomationLog[]>([]);
+  const [notifications, setNotifications] = useState<NotificationLog[]>([]);
 
   const [usage, setUsage] = useState<UsageStats>({
     templateGenerations: 0,
@@ -132,7 +212,12 @@ export function App() {
 
   useEffect(() => {
     if (!session) return;
-    storageService.loadAll(session.mode, isOnline).then((res) => {
+    let cancelled = false;
+    Promise.all([
+      storageService.loadAll(session.mode, isOnline),
+      automationService.loadAutomationBundle(session.mode),
+    ]).then(([res, autoBundle]) => {
+      if (cancelled) return;
       setOpportunities(res.opportunities);
       setContentVersions(res.contentVersions);
       setPosters(res.posters);
@@ -145,7 +230,19 @@ export function App() {
       setPolicyChecks(res.policyChecks);
       setUsage(res.usage);
       if (res.syncNote) setGlobalNotice(res.syncNote);
+
+      setAiSettings(autoBundle.aiSettings);
+      setAutomationSettings(autoBundle.automationSettings);
+      setResearchSources(autoBundle.sources);
+      setResearchRuns(autoBundle.runs);
+      setResearchCandidates(autoBundle.candidates);
+      setResearchEvidence(autoBundle.evidence);
+      setAutomationLogs(autoBundle.logs);
+      setNotifications(autoBundle.notifications);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [session, isOnline]);
 
   async function handleSignOut() {
@@ -207,6 +304,28 @@ export function App() {
       if (res.note) fallbackNote = res.note;
     }
 
+    // Auto-create an editable category-matched primary poster draft if none exists yet for this opportunity
+    const existingPoster = posters.find((p) => p.opportunityId === opp.id);
+    if (!existingPoster && generatedVersions.length > 0) {
+      const primaryVer =
+        generatedVersions.find((v) => v.languageCode === 'ta') ?? generatedVersions[0];
+      const autoStyle = pickStyleForCategory(opp.category);
+      const autoPoster = await createDefaultPosterProject(
+        opp,
+        primaryVer,
+        primaryVer.languageCode,
+        'instagram_portrait',
+        autoStyle,
+      );
+      await storageService.savePoster(
+        autoPoster,
+        { w: 1080, h: 1350 },
+        session.mode,
+        session.userId,
+      );
+      setPosters((prev) => [autoPoster, ...prev]);
+    }
+
     const updatedOpp: Opportunity = {
       ...opp,
       workflowStatus: generatedVersions.some((v) => v.status === 'translation_pending')
@@ -231,10 +350,26 @@ export function App() {
     setSelectedOppId(updatedOpp.id);
     setEditingOpportunity(undefined);
     setActiveTab('review');
+
+    const notif = await emitStudioNotification({
+      category: 'new_draft',
+      title: `New Draft Ready: ${updatedOpp.title.slice(0, 60)}`,
+      body: `Generated ${generatedVersions.length} language version(s) + editable poster draft. Ready for your review.`,
+      actionTab: 'review',
+      relatedOpportunityId: updatedOpp.id,
+      mode: session.mode,
+    });
+    setNotifications((prev) => [notif, ...prev]);
+
     if (fallbackNote) {
       setGlobalNotice(fallbackNote);
       setTimeout(() => setGlobalNotice(null), 6000);
     }
+  }
+
+  async function handleRunBatchAutomation(opp: Opportunity, langs: LanguageCode[]) {
+    const withLangs: Opportunity = { ...opp, targetLanguages: langs };
+    await handleGenerateContent(withLangs, isSupabaseConfigured && session?.mode === 'supabase' && isOnline);
   }
 
   async function handleSaveVersion(version: ContentVersion) {
@@ -316,7 +451,10 @@ export function App() {
   async function handleSaveSocialAccount(acc: SocialAccount) {
     if (!session) return;
     await storageService.saveSocialAccount(acc, session.mode, session.userId);
-    setSocialAccounts((prev) => prev.map((a) => (a.id === acc.id ? acc : a)));
+    setSocialAccounts((prev) => {
+      const exists = prev.some((a) => a.id === acc.id);
+      return exists ? prev.map((a) => (a.id === acc.id ? acc : a)) : [...prev, acc];
+    });
   }
 
   async function handleSavePublishingJob(job: PublishingJob) {
@@ -343,6 +481,17 @@ export function App() {
     };
     await storageService.savePublishingLog(log, session.mode, session.userId);
     setPublishingLogs((prev) => [log, ...prev]);
+
+    if (action.includes('FAILED') && automationSettings.notifyOnFailure) {
+      const n = await emitStudioNotification({
+        category: 'publishing_failed',
+        title: 'Publishing Failed / Blocked',
+        body: details,
+        actionTab: 'error_logs',
+        mode: session.mode,
+      });
+      setNotifications((prev) => [n, ...prev]);
+    }
   }
 
   async function handleSaveVideoProject(project: VideoProject) {
@@ -371,6 +520,53 @@ export function App() {
     setPosters((prev) => prev.filter((p) => p.opportunityId !== id));
   }
 
+  async function handleRunDiscoveryNow() {
+    if (!session) return;
+    await automationService.triggerDailyDiscoveryNow(true);
+    const [res, autoBundle] = await Promise.all([
+      storageService.loadAll(session.mode, isOnline),
+      automationService.loadAutomationBundle(session.mode),
+    ]);
+    setOpportunities(res.opportunities);
+    setContentVersions(res.contentVersions);
+    setPosters(res.posters);
+    setResearchSources(autoBundle.sources);
+    setResearchRuns(autoBundle.runs);
+    setResearchCandidates(autoBundle.candidates);
+    setResearchEvidence(autoBundle.evidence);
+    setAutomationLogs(autoBundle.logs);
+    setNotifications(autoBundle.notifications);
+    setGlobalNotice('Daily Discovery completed. Check Research Results & Approval Centre.');
+    setTimeout(() => setGlobalNotice(null), 6000);
+  }
+
+  async function handleSaveAiSettings(next: AiProviderSettings) {
+    if (!session) return;
+    await automationService.saveAiSettings(next, session.mode, session.userId);
+    setAiSettings(next);
+  }
+
+  async function handleSaveAutomationSettings(next: AutomationSettings) {
+    if (!session) return;
+    await automationService.saveAutomationSettings(next, session.mode, session.userId);
+    setAutomationSettings(next);
+  }
+
+  async function handleSaveResearchSource(source: ResearchSource) {
+    if (!session) return;
+    await automationService.saveResearchSource(source, session.mode);
+    setResearchSources((prev) => {
+      const exists = prev.some((s) => s.id === source.id);
+      return exists ? prev.map((s) => (s.id === source.id ? source : s)) : [source, ...prev];
+    });
+  }
+
+  async function handleMarkNotificationsRead() {
+    if (!session) return;
+    await automationService.markAllNotificationsRead(session.mode);
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  }
+
   if (!session) {
     return (
       <AuthGate
@@ -382,24 +578,37 @@ export function App() {
   }
 
   const copy = UI_COPY[uiLang];
+  const unreadNotifs = notifications.filter((n) => !n.isRead).length;
+
   const navItems: {
     id: ActiveTab;
-    step?: number;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
   }[] = [
-    { id: 'dashboard', label: copy.nav.dashboard, icon: LayoutDashboard },
-    { id: 'create', step: 1, label: copy.nav.create, icon: FilePlus2 },
-    { id: 'translations', step: 2, label: copy.nav.translations, icon: Languages },
-    { id: 'locations', step: 3, label: copy.nav.locations, icon: MapPin },
-    { id: 'hashtags', step: 4, label: copy.nav.hashtags, icon: Hash },
-    { id: 'poster', step: 5, label: copy.nav.posterStudio, icon: ImageIcon },
-    { id: 'videos', step: 6, label: copy.nav.videoStudio, icon: Film },
-    { id: 'review', step: 7, label: copy.nav.contentReview, icon: CheckSquare },
-    { id: 'policy', step: 8, label: copy.nav.policy, icon: Scale },
-    { id: 'publishing', step: 9, label: copy.nav.publishing, icon: Send },
-    { id: 'calendar', step: 10, label: copy.nav.calendar, icon: Calendar },
+    { id: 'dashboard', label: uiLang === 'ta' ? '1. முகப்பு' : 'Overview', icon: LayoutDashboard },
+    { id: 'create', label: uiLang === 'ta' ? '2. என் தகவல்' : 'Submit My Content', icon: FilePlus2 },
+    { id: 'discovery', label: 'Daily Discovery', icon: Radar },
+    { id: 'research_results', label: 'Research Results', icon: SearchCheck },
+    { id: 'ai_generator', label: 'AI Content Generator', icon: Sparkles },
+    { id: 'translations', label: copy.nav.translations, icon: Languages },
+    { id: 'poster', label: 'Poster Generator', icon: ImageIcon },
+    { id: 'videos', label: 'Video Generator', icon: Film },
+    { id: 'hashtags', label: copy.nav.hashtags, icon: Hash },
+    { id: 'locations', label: copy.nav.locations, icon: MapPin },
+    { id: 'youtube_channels', label: 'YouTube Channels', icon: Tv },
+    { id: 'facebook_pages', label: 'Facebook Pages', icon: Globe },
+    { id: 'instagram_accounts', label: 'Instagram Accounts', icon: Camera },
+    { id: 'review', label: 'Approval Centre', icon: CheckSquare },
+    { id: 'publishing', label: 'Publishing Matrix', icon: Send },
+    { id: 'calendar', label: 'Publishing Calendar', icon: Calendar },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { id: 'groq_settings', label: 'Groq Settings', icon: Cpu },
+    { id: 'ai_settings', label: 'AI Provider Settings', icon: Bot },
+    { id: 'automation_settings', label: 'Automation Settings', icon: Clock },
     { id: 'library', label: copy.nav.library, icon: FolderKanban },
+    { id: 'error_logs', label: 'Error Logs', icon: AlertOctagon, badge: unreadNotifs || undefined },
+    { id: 'policy', label: 'Policy Checker', icon: Scale },
     { id: 'settings', label: copy.nav.settings, icon: Settings },
   ];
 
@@ -441,13 +650,9 @@ export function App() {
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate flex-1 text-left">{item.label}</span>
-                {item.step !== undefined && (
-                  <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                      active ? 'bg-teal-900 text-teal-100' : 'bg-teal-900/60 text-teal-300'
-                    }`}
-                  >
-                    {item.step}
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950">
+                    {item.badge}
                   </span>
                 )}
               </button>
@@ -487,9 +692,26 @@ export function App() {
             <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">
               {session.mode === 'supabase' ? copy.cloudModeBadge : copy.localModeBadge}
             </span>
+            <span className="px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 font-semibold">
+              AI: {aiSettings.primaryProvider.toUpperCase()} ({aiSettings.contentModel})
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('error_logs')}
+              className="relative p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+              title="Notifications & Error Logs"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifs > 0 && (
+                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadNotifs}
+                </span>
+              )}
+            </button>
+
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full ${
                 isOnline ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-100 text-amber-900'
@@ -542,12 +764,18 @@ export function App() {
               opportunities={opportunities}
               contentVersions={contentVersions}
               posters={posters}
+              videoProjects={videoProjects}
+              publishingJobs={publishingJobs}
               approvals={approvals}
+              researchRuns={researchRuns}
+              researchCandidates={researchCandidates}
+              automationSettings={automationSettings}
               usage={usage}
+              onRunDiscoveryNow={handleRunDiscoveryNow}
               onNavigate={(tab, oppId) => {
                 if (oppId) setSelectedOppId(oppId);
                 if (tab === 'create') setEditingOpportunity(undefined);
-                setActiveTab(tab);
+                setActiveTab(tab as ActiveTab);
               }}
             />
           )}
@@ -561,6 +789,47 @@ export function App() {
               canUseEdgeAi={isSupabaseConfigured && session.mode === 'supabase'}
               onSaveDraft={handleSaveDraft}
               onGenerateContent={handleGenerateContent}
+            />
+          )}
+
+          {(activeTab === 'discovery' || activeTab === 'research_results') && (
+            <DailyDiscoveryView
+              viewMode={activeTab === 'discovery' ? 'discovery' : 'results'}
+              isOnline={isOnline}
+              automationSettings={automationSettings}
+              sources={researchSources}
+              runs={researchRuns}
+              candidates={researchCandidates}
+              evidence={researchEvidence}
+              onRunDiscoveryNow={handleRunDiscoveryNow}
+              onTogglePause={(paused) =>
+                handleSaveAutomationSettings({ ...automationSettings, paused, updatedAt: new Date().toISOString() })
+              }
+              onSaveSource={handleSaveResearchSource}
+              onOpenOpportunityInReview={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('review');
+              }}
+            />
+          )}
+
+          {activeTab === 'ai_generator' && (
+            <AiContentGeneratorView
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              selectedOpportunityId={selectedOppId}
+              isOnline={isOnline}
+              onSelectOpportunity={(id) => setSelectedOppId(id)}
+              onUpdateOpportunity={handleSaveOpportunity}
+              onRunBatchAutomation={handleRunBatchAutomation}
+              onOpenPosterStudio={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('poster');
+              }}
+              onOpenReview={(oppId) => {
+                setSelectedOppId(oppId);
+                setActiveTab('review');
+              }}
             />
           )}
 
@@ -656,6 +925,26 @@ export function App() {
             />
           )}
 
+          {(activeTab === 'youtube_channels' ||
+            activeTab === 'facebook_pages' ||
+            activeTab === 'instagram_accounts') && (
+            <SocialChannelsView
+              focusPlatform={
+                activeTab === 'youtube_channels'
+                  ? 'youtube'
+                  : activeTab === 'facebook_pages'
+                    ? 'facebook'
+                    : 'instagram'
+              }
+              isOnline={isOnline}
+              socialAccounts={socialAccounts}
+              publishingJobs={publishingJobs}
+              publishingLogs={publishingLogs}
+              onSaveSocialAccount={handleSaveSocialAccount}
+              onOpenPublishingMatrix={() => setActiveTab('publishing')}
+            />
+          )}
+
           {activeTab === 'publishing' && (
             <PublishingCentreView
               uiLang={uiLang}
@@ -688,6 +977,56 @@ export function App() {
               onOpenPublishing={(oppId) => {
                 setSelectedOppId(oppId);
                 setActiveTab('publishing');
+              }}
+            />
+          )}
+
+          {activeTab === 'analytics' && (
+            <AnalyticsCostView
+              opportunities={opportunities}
+              contentVersions={contentVersions}
+              posters={posters}
+              videoProjects={videoProjects}
+              publishingJobs={publishingJobs}
+              runs={researchRuns}
+              candidates={researchCandidates}
+              automationLogs={automationLogs}
+              aiSettings={aiSettings}
+              usage={usage}
+            />
+          )}
+
+          {(activeTab === 'groq_settings' || activeTab === 'ai_settings') && (
+            <AiSettingsView
+              key={`${activeTab}-${aiSettings.updatedAt}`}
+              focus={activeTab === 'groq_settings' ? 'groq' : 'providers'}
+              authMode={session.mode}
+              userId={session.userId}
+              isOnline={isOnline}
+              aiSettings={aiSettings}
+              onSaveAiSettings={handleSaveAiSettings}
+            />
+          )}
+
+          {activeTab === 'automation_settings' && (
+            <AutomationSettingsView
+              key={automationSettings.updatedAt}
+              authMode={session.mode}
+              automationSettings={automationSettings}
+              onSaveAutomationSettings={handleSaveAutomationSettings}
+              onRunDiscoveryNow={handleRunDiscoveryNow}
+            />
+          )}
+
+          {activeTab === 'error_logs' && (
+            <ErrorLogsView
+              automationLogs={automationLogs}
+              publishingJobs={publishingJobs}
+              notifications={notifications}
+              onMarkAllRead={handleMarkNotificationsRead}
+              onNavigateTab={(tab, oppId) => {
+                if (oppId) setSelectedOppId(oppId);
+                setActiveTab(tab as ActiveTab);
               }}
             />
           )}

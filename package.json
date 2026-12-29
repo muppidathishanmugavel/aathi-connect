@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "node --test tests/automation.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -14,6 +15,7 @@
     "@fontsource/noto-sans-tamil": "^5.3.1",
     "@supabase/supabase-js": "^2.120.1",
     "html-to-image": "^1.11.13",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.94.0",
     "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",

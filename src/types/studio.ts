@@ -241,12 +241,17 @@ export interface SocialAccount {
   id: string;
   platform: SocialPlatform;
   accountLabel: string;
+  accountHandle?: string;
   externalAccountId: string;
   profileUrl: string;
+  secretAlias?: string;
+  defaultLanguage?: LanguageCode;
+  isActive?: boolean;
   connectionStatus: 'connected' | 'expired' | 'disconnected' | 'pending_review';
   scopes: string[];
   requirementNote: string;
   connectedAt?: string;
+  lastVerifiedAt?: string;
   updatedAt: string;
 }
 
@@ -255,6 +260,7 @@ export interface PublishingJob {
   opportunityId: string;
   contentVersionId?: string;
   posterId?: string;
+  socialAccountId?: string;
   platform: SocialPlatform;
   locationLabel: string;
   languageCode: LanguageCode;
@@ -263,7 +269,9 @@ export interface PublishingJob {
   status: 'draft' | 'pending' | 'approved' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled';
   scheduledFor?: string;
   youtubeVisibility?: 'public' | 'unlisted' | 'private';
+  retryCount?: number;
   externalPostId?: string;
+  targetUrl?: string;
   errorMessage?: string;
   createdAt: string;
   updatedAt: string;
@@ -343,6 +351,159 @@ export interface UsageStats {
 }
 
 export type AuthMode = 'supabase' | 'local';
+
+// ============================================================================
+// Maximum AI Automation, Groq Provider, Daily Discovery & Notification Types
+// ============================================================================
+
+export type AiPrimaryProvider = 'groq' | 'gemini' | 'template_only';
+export type AiFallbackProvider = 'gemini' | 'groq' | 'none';
+
+export interface AiProviderSettings {
+  id: string;
+  primaryProvider: AiPrimaryProvider;
+  fallbackProvider: AiFallbackProvider;
+  groqEnabled: boolean;
+  geminiEnabled: boolean;
+  contentModel: string;
+  translationModel: string;
+  researchModel: string;
+  visionModel: string;
+  fallbackGeminiModel: string;
+  allowPaidServices: boolean;
+  lastTestedAt?: string | null;
+  lastTestStatus?: string | null;
+  lastError?: string | null;
+  lastRateLimit: Record<string, string>;
+  updatedAt: string;
+}
+
+export interface ProviderKeyStatus {
+  groqConfigured: boolean;
+  groqSource: 'env' | 'encrypted_db' | 'none';
+  groqHint: string;
+  geminiConfigured: boolean;
+  geminiSource: 'env' | 'encrypted_db' | 'none';
+  geminiHint: string;
+}
+
+export interface GroqModelInfo {
+  id: string;
+  ownedBy: string;
+  supportsVision: boolean;
+  active: boolean;
+}
+
+export interface ResearchSource {
+  id: string;
+  name: string;
+  sourceKind: 'rss' | 'atom' | 'json_feed' | 'search_api' | 'official_portal';
+  category: string;
+  feedUrl: string;
+  homepageUrl: string;
+  scope: 'all_india' | 'state' | 'regional';
+  stateName?: string | null;
+  defaultLanguages: string[];
+  isPermitted: boolean;
+  isActive: boolean;
+  notes?: string | null;
+  lastFetchedAt?: string | null;
+  lastStatus?: string | null;
+}
+
+export interface ResearchRun {
+  id: string;
+  runDateIst: string;
+  triggerType: 'scheduled_cron' | 'manual' | 'retry';
+  status: 'running' | 'completed' | 'partial' | 'no_new_topics' | 'paused_skip' | 'failed';
+  sourcesChecked: number;
+  candidatesFound: number;
+  verifiedCount: number;
+  draftsCreated: number;
+  duplicatesSkipped: number;
+  providerUsed?: string | null;
+  summary?: string | null;
+  reportMarkdown?: string | null;
+  errorMessage?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+}
+
+export interface ResearchCandidate {
+  id: string;
+  runId: string;
+  sourceId?: string | null;
+  title: string;
+  category: string;
+  sourceUrl: string;
+  canonicalHash: string;
+  publicationDate?: string | null;
+  deadline?: string | null;
+  targetAudience?: string | null;
+  applicableLocations: string[];
+  suggestedLanguages: string[];
+  suggestedHashtags: string[];
+  whyUseful: string;
+  measuredSignals: Record<string, unknown>;
+  aiEstimates: Record<string, unknown>;
+  overallScore: number;
+  verificationStatus: 'verified_source' | 'partial_source' | 'unverified' | 'expired' | 'duplicate';
+  draftStatus: 'discovered' | 'draft_created' | 'pending_approval' | 'rejected' | 'skipped';
+  opportunityId?: string | null;
+  createdAt: string;
+}
+
+export interface ResearchEvidence {
+  id: string;
+  candidateId: string;
+  fetchedUrl: string;
+  httpStatus: number;
+  contentType: string;
+  pageTitle: string;
+  publishedAtDetected?: string | null;
+  excerpt: string;
+  verifiedOk: boolean;
+  checkedAt: string;
+}
+
+export interface AutomationSettings {
+  id: string;
+  dailyDiscoveryEnabled: boolean;
+  paused: boolean;
+  scheduleTimeIst: string;
+  timezone: string;
+  maxDailyCandidates: number;
+  maxDailyDrafts: number;
+  autoTranslateLanguages: LanguageCode[];
+  autoGeneratePosters: boolean;
+  autoGenerateVideoScripts: boolean;
+  notifyOnCompletion: boolean;
+  notifyOnFailure: boolean;
+  lastScheduledRunAt?: string | null;
+  updatedAt: string;
+}
+
+export interface AutomationLog {
+  id: string;
+  workflowName: 'daily_research' | 'user_submission' | 'ai_provider' | 'publishing' | 'translation' | 'scheduler';
+  level: 'info' | 'warning' | 'error';
+  message: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface NotificationLog {
+  id: string;
+  category: 'daily_research' | 'new_draft' | 'translation_failed' | 'publishing_failed' | 'approval_reminder' | 'system';
+  title: string;
+  body: string;
+  actionTab?: string | null;
+  relatedOpportunityId?: string | null;
+  isRead: boolean;
+  deliveredBrowser: boolean;
+  createdAt: string;
+}
+
 
 export interface AuthSession {
   mode: AuthMode;

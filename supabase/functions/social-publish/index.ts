@@ -1,11 +1,13 @@
-// Supabase Edge Function: Official Social Media Publishing & OAuth Status Gateway
-// Secrets live strictly in Supabase Edge Function secrets (never in frontend VITE_*).
-// Required secrets for live publishing:
+// Supabase Edge Function: Official Multi-Account Social Media Publishing & OAuth Status Gateway
+// Secrets live strictly server-side (Supabase Edge Function secrets or encrypted server_provider_secrets).
+// Preserves all default env credentials:
 //   Meta (Instagram Professional + Facebook Page): META_PAGE_ACCESS_TOKEN, META_PAGE_ID, IG_USER_ID
 //   YouTube Data API v3: YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN
-//   Telegram Channel Bot API: TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL_ID (@channel or -100...)
+//   Telegram Channel Bot API: TELEGRAM_BOT_TOKEN, TELEGRAM_CHANNEL_ID
+// And supports additional connected accounts via social_accounts + encrypted per-account overrides!
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { decryptSecret, encryptSecret, maskSecret } from '../_shared/crypto.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,18 +15,21 @@ const corsHeaders = {
 };
 
 interface PublishPayload {
-  action: 'oauth_status' | 'publish';
+  action: 'oauth_status' | 'publish' | 'save_account_secret';
   platform?: 'instagram' | 'facebook' | 'youtube' | 'telegram';
+  socialAccountId?: string;
   caption?: string;
   imageUrl?: string;
   videoStoragePath?: string;
   youtubeTitle?: string;
   youtubeDescription?: string;
   youtubeVisibility?: 'public' | 'unlisted' | 'private';
+  secretAlias?: string;
+  accountSecretValue?: string;
+  externalAccountId?: string;
 }
 
 function sanitizeYouTubeText(input: string, maxChars: number, maxBytes = maxChars * 4): string {
-  // YouTube Data API v3 rejects < / >, control characters, unpaired surrogates, and >5000 char/byte metadata.
   const noControl = Array.from(input.replace(/\r\n?/g, '\n'))
     .filter((ch) => {
       const cp = ch.codePointAt(0) ?? 0;
@@ -85,6 +90,21 @@ async function resolvePageAccessToken(pageId: string, token: string): Promise<st
   return token;
 }
 
+async function readEncryptedSecret(serviceClient: SupabaseClient, keyName: string): Promise<string> {
+  if (!keyName) return '';
+  const { data } = await serviceClient
+    .from('server_provider_secrets')
+    .select('encrypted_value')
+    .eq('secret_key', keyName)
+    .maybeSingle();
+  if (!data?.encrypted_value) return '';
+  try {
+    return (await decryptSecret(data.encrypted_value)).trim();
+  } catch {
+    return '';
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -101,9 +121,12 @@ Deno.serve(async (req) => {
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
+    const serviceClient = createClient(supabaseUrl, serviceRoleKey || supabaseAnonKey);
 
     const { data: userData, error: userError } = await supabase.auth.getUser();
     if (userError || !userData?.user) {
@@ -127,24 +150,66 @@ Deno.serve(async (req) => {
     }
 
     const body = (await req.json()) as PublishPayload;
-    const metaPageToken = (Deno.env.get('META_PAGE_ACCESS_TOKEN') ?? '').trim();
-    const metaPageId = (Deno.env.get('META_PAGE_ID') ?? '').trim();
-    const igUserId = (Deno.env.get('IG_USER_ID') ?? '').trim();
+    const metaPageTokenDefault = (Deno.env.get('META_PAGE_ACCESS_TOKEN') ?? '').trim();
+    const metaPageIdDefault = (Deno.env.get('META_PAGE_ID') ?? '').trim();
+    const igUserIdDefault = (Deno.env.get('IG_USER_ID') ?? '').trim();
     const ytClientId = (Deno.env.get('YOUTUBE_CLIENT_ID') ?? '').trim();
     const ytClientSecret = (Deno.env.get('YOUTUBE_CLIENT_SECRET') ?? '').trim();
-    const ytRefreshToken = (Deno.env.get('YOUTUBE_REFRESH_TOKEN') ?? '').trim();
-    const telegramBotToken = (Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '').trim();
-    const telegramChannelId = (Deno.env.get('TELEGRAM_CHANNEL_ID') ?? '').trim();
+    const ytRefreshTokenDefault = (Deno.env.get('YOUTUBE_REFRESH_TOKEN') ?? '').trim();
+    const telegramBotTokenDefault = (Deno.env.get('TELEGRAM_BOT_TOKEN') ?? '').trim();
+    const telegramChannelIdDefault = (Deno.env.get('TELEGRAM_CHANNEL_ID') ?? '').trim();
+
+    if (body.action === 'save_account_secret') {
+      if (!serviceRoleKey) {
+        return new Response(
+          JSON.stringify({ error: 'SERVICE_ROLE_MISSING', message: 'SUPABASE_SERVICE_ROLE_KEY is required.' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+      const alias = (body.secretAlias || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+      const tokenVal = (body.accountSecretValue || '').trim();
+      if (!alias || !body.platform) {
+        return new Response(
+          JSON.stringify({ error: 'INVALID_PARAMS', message: 'platform and secretAlias are required.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+      const keyName = `SOCIAL_${body.platform.toUpperCase()}_${alias}`;
+      if (!tokenVal) {
+        await serviceClient.from('server_provider_secrets').delete().eq('secret_key', keyName);
+        return new Response(JSON.stringify({ saved: true, cleared: true, keyName }), {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const encryptedValue = await encryptSecret(tokenVal);
+      await serviceClient.from('server_provider_secrets').upsert(
+        {
+          secret_key: keyName,
+          encrypted_value: encryptedValue,
+          key_hint: maskSecret(tokenVal),
+          provider: body.platform,
+          updated_by: userData.user.id,
+        },
+        { onConflict: 'secret_key' },
+      );
+      return new Response(JSON.stringify({ saved: true, keyName, hint: maskSecret(tokenVal) }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     if (body.action === 'oauth_status') {
       const hasRealMetaToken =
-        Boolean(metaPageToken) && !metaPageToken.startsWith('YOUR_') && metaPageToken.length > 25;
-      const hasRealPageId = /^\d+$/.test(metaPageId);
-      const hasRealIgId = /^\d+$/.test(igUserId);
+        Boolean(metaPageTokenDefault) &&
+        !metaPageTokenDefault.startsWith('YOUR_') &&
+        metaPageTokenDefault.length > 25;
+      const hasRealPageId = /^\d+$/.test(metaPageIdDefault);
+      const hasRealIgId = /^\d+$/.test(igUserIdDefault);
       const hasRealTelegram =
-        Boolean(telegramBotToken) &&
-        !telegramBotToken.startsWith('YOUR_') &&
-        Boolean(telegramChannelId);
+        Boolean(telegramBotTokenDefault) &&
+        !telegramBotTokenDefault.startsWith('YOUR_') &&
+        Boolean(telegramChannelIdDefault);
       return new Response(
         JSON.stringify({
           instagram: {
@@ -162,16 +227,16 @@ Deno.serve(async (req) => {
                 : 'Set a real numeric META_PAGE_ID and real META_PAGE_ACCESS_TOKEN in Supabase Secrets.',
           },
           youtube: {
-            configured: Boolean(ytClientId && ytClientSecret && ytRefreshToken),
+            configured: Boolean(ytClientId && ytClientSecret && ytRefreshTokenDefault),
             note:
-              ytClientId && ytClientSecret && ytRefreshToken
+              ytClientId && ytClientSecret && ytRefreshTokenDefault
                 ? 'Server-side YouTube Data API v3 OAuth configured'
                 : 'Missing YOUTUBE_CLIENT_ID / YOUTUBE_CLIENT_SECRET / YOUTUBE_REFRESH_TOKEN (requires Google OAuth verification).',
           },
           telegram: {
             configured: hasRealTelegram,
             note: hasRealTelegram
-              ? `Server-side Telegram Bot API configured (${telegramChannelId})`
+              ? `Server-side Telegram Bot API configured (${telegramChannelIdDefault})`
               : 'Set TELEGRAM_BOT_TOKEN (@BotFather) and TELEGRAM_CHANNEL_ID (@aathisidea or -100...) in Supabase Secrets.',
           },
         }),
@@ -180,7 +245,33 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === 'publish') {
+      // Optionally resolve target account row for multi-channel / multi-page support
+      let targetExternalId = (body.externalAccountId || '').trim();
+      let targetAlias = (body.secretAlias || 'default').trim();
+      if (body.socialAccountId) {
+        const { data: accRow } = await serviceClient
+          .from('social_accounts')
+          .select('external_account_id, secret_alias')
+          .eq('id', body.socialAccountId)
+          .maybeSingle();
+        if (accRow) {
+          if (!targetExternalId && /^\d+$/.test(String(accRow.external_account_id || ''))) {
+            targetExternalId = String(accRow.external_account_id);
+          } else if (!targetExternalId && body.platform === 'telegram' && accRow.external_account_id) {
+            targetExternalId = String(accRow.external_account_id);
+          }
+          if (accRow.secret_alias) targetAlias = String(accRow.secret_alias);
+        }
+      }
+
       if (body.platform === 'facebook') {
+        const customToken =
+          targetAlias !== 'default'
+            ? await readEncryptedSecret(serviceClient, `SOCIAL_FACEBOOK_${targetAlias}`)
+            : '';
+        const metaPageToken = customToken || metaPageTokenDefault;
+        const metaPageId = /^\d+$/.test(targetExternalId) ? targetExternalId : metaPageIdDefault;
+
         if (!metaPageToken || metaPageToken.startsWith('YOUR_') || !/^\d+$/.test(metaPageId)) {
           return new Response(
             JSON.stringify({
@@ -193,8 +284,6 @@ Deno.serve(async (req) => {
         }
 
         const pageToken = await resolvePageAccessToken(metaPageId, metaPageToken);
-
-        // If an imageUrl is supplied, publish as a Page Photo; otherwise publish to Page Feed
         const endpoint = body.imageUrl
           ? `https://graph.facebook.com/v22.0/${metaPageId}/photos`
           : `https://graph.facebook.com/v22.0/${metaPageId}/feed`;
@@ -219,13 +308,25 @@ Deno.serve(async (req) => {
             { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
+        const postId = fbJson.post_id || fbJson.id;
         return new Response(
-          JSON.stringify({ published: true, externalPostId: fbJson.post_id || fbJson.id }),
+          JSON.stringify({
+            published: true,
+            externalPostId: postId,
+            externalPostUrl: postId ? `https://www.facebook.com/${postId}` : undefined,
+          }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
 
       if (body.platform === 'instagram') {
+        const customToken =
+          targetAlias !== 'default'
+            ? await readEncryptedSecret(serviceClient, `SOCIAL_INSTAGRAM_${targetAlias}`)
+            : '';
+        const metaPageToken = customToken || metaPageTokenDefault;
+        const igUserId = /^\d+$/.test(targetExternalId) ? targetExternalId : igUserIdDefault;
+
         if (!metaPageToken || metaPageToken.startsWith('YOUR_') || !/^\d+$/.test(igUserId)) {
           return new Response(
             JSON.stringify({
@@ -294,12 +395,22 @@ Deno.serve(async (req) => {
           );
         }
         return new Response(
-          JSON.stringify({ published: true, externalPostId: pubJson.id }),
+          JSON.stringify({
+            published: true,
+            externalPostId: pubJson.id,
+            externalPostUrl: 'https://www.instagram.com/aathi_connect/',
+          }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
 
       if (body.platform === 'youtube') {
+        const customRefresh =
+          targetAlias !== 'default'
+            ? await readEncryptedSecret(serviceClient, `SOCIAL_YOUTUBE_${targetAlias}`)
+            : '';
+        const ytRefreshToken = customRefresh || ytRefreshTokenDefault;
+
         if (!ytClientId || !ytClientSecret || !ytRefreshToken) {
           return new Response(
             JSON.stringify({
@@ -342,7 +453,6 @@ Deno.serve(async (req) => {
           'Aathi Connect Opportunity';
         const safeDescription = sanitizeYouTubeText(body.youtubeDescription || '', 4800, 4800);
 
-        // Initiate YouTube Data API v3 Resumable Upload
         const initRes = await fetch(
           'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
           {
@@ -357,7 +467,7 @@ Deno.serve(async (req) => {
               snippet: {
                 title: safeTitle,
                 description: safeDescription,
-                categoryId: '27', // Education
+                categoryId: '27',
               },
               status: {
                 privacyStatus: body.youtubeVisibility || 'private',
@@ -399,12 +509,23 @@ Deno.serve(async (req) => {
         }
 
         return new Response(
-          JSON.stringify({ published: true, externalPostId: ytJson.id }),
+          JSON.stringify({
+            published: true,
+            externalPostId: ytJson.id,
+            externalPostUrl: `https://www.youtube.com/watch?v=${ytJson.id}`,
+          }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );
       }
 
       if (body.platform === 'telegram') {
+        const customTgToken =
+          targetAlias !== 'default'
+            ? await readEncryptedSecret(serviceClient, `SOCIAL_TELEGRAM_${targetAlias}`)
+            : '';
+        const telegramBotToken = customTgToken || telegramBotTokenDefault;
+        const telegramChannelId = targetExternalId || telegramChannelIdDefault;
+
         if (!telegramBotToken || telegramBotToken.startsWith('YOUR_') || !telegramChannelId) {
           return new Response(
             JSON.stringify({
@@ -480,10 +601,14 @@ Deno.serve(async (req) => {
           );
         }
 
+        const cleanHandle = telegramChannelId.replace(/^@/, '');
         return new Response(
           JSON.stringify({
             published: true,
             externalPostId: `${telegramChannelId}/${tgJson.result.message_id}`,
+            externalPostUrl: telegramChannelId.startsWith('@')
+              ? `https://t.me/${cleanHandle}/${tgJson.result.message_id}`
+              : undefined,
           }),
           { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
         );

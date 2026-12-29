@@ -89,6 +89,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
   );
 
   const [newPlatform, setNewPlatform] = useState<SocialPlatform>('instagram');
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [newLang, setNewLang] = useState<LanguageCode>('ta');
 
   const effectiveLang: LanguageCode = useMemo(() => {
@@ -176,9 +177,15 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
 
   async function addMatrixRow() {
     if (!activeOpp) return;
+    const platformAccounts = socialAccounts.filter((a) => a.platform === newPlatform && a.isActive !== false);
+    const chosenAccount =
+      platformAccounts.find((a) => a.id === selectedAccountId) ?? platformAccounts[0];
     const matchedVer = oppVersions.find((v) => v.languageCode === effectiveLang);
     const locationLabel = matchedVer?.locationLabel || activeOpp.locationDetails || 'India';
-    const dedupeKey = `${activeOpp.id}:${newPlatform}:${locationLabel}:${effectiveLang}:${newFormat}`;
+    const accountScopeSuffix = chosenAccount?.secretAlias && chosenAccount.secretAlias !== 'default'
+      ? `:${chosenAccount.secretAlias}`
+      : '';
+    const dedupeKey = `${activeOpp.id}:${newPlatform}:${locationLabel}:${effectiveLang}:${newFormat}${accountScopeSuffix}`;
 
     if (publishingJobs.some((j) => j.dedupeKey === dedupeKey)) {
       setStatusMessage(
@@ -197,6 +204,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       opportunityId: activeOpp.id,
       contentVersionId: matchedVer?.id,
       posterId: matchedPoster?.id,
+      socialAccountId: chosenAccount?.id,
       platform: newPlatform,
       locationLabel,
       languageCode: effectiveLang,
@@ -369,6 +377,7 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
       body: {
         action: 'publish',
         platform: job.platform,
+        socialAccountId: job.socialAccountId,
         caption,
         imageUrl,
         videoStoragePath,
@@ -528,13 +537,35 @@ export const PublishingCentreView: React.FC<PublishingCentreViewProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200">
             <select
               value={newPlatform}
-              onChange={(e) => setNewPlatform(e.target.value as SocialPlatform)}
+              onChange={(e) => {
+                setNewPlatform(e.target.value as SocialPlatform);
+                setSelectedAccountId('');
+              }}
               className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
             >
               <option value="instagram">Instagram</option>
               <option value="facebook">Facebook Page</option>
               <option value="youtube">YouTube (Video)</option>
               <option value="telegram">Telegram Channel</option>
+            </select>
+
+            <select
+              value={
+                selectedAccountId ||
+                socialAccounts.find((a) => a.platform === newPlatform && a.isActive !== false)?.id ||
+                ''
+              }
+              onChange={(e) => setSelectedAccountId(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-2 text-xs bg-white"
+              title="Select target channel/page"
+            >
+              {socialAccounts
+                .filter((a) => a.platform === newPlatform && a.isActive !== false)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.accountLabel}
+                  </option>
+                ))}
             </select>
 
             <select

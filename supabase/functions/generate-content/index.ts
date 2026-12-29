@@ -1,8 +1,16 @@
-// Supabase Edge Function: Modular Gemini AI Content & 23-Language Translation Adapter
-// Secrets live strictly in Supabase Edge Function env vars (never in frontend VITE_*).
-// Deploy: npx.cmd supabase functions deploy generate-content --project-ref gghyiyndpjqeuidbparp
+// Supabase Edge Function: Modular Groq (Primary) + Gemini (Fallback) AI Content,
+// 23-Language Translation, Vision OCR, Podcast Script/TTS & Provider Management Gateway.
+// Secrets live strictly server-side (Edge Function env vars or encrypted server_provider_secrets).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { encryptSecret, maskSecret } from '../_shared/crypto.ts';
+import {
+  listGroqModels,
+  loadAiSettings,
+  parseJsonSafe,
+  resolveProviderKeys,
+  runStructuredAiTask,
+} from '../_shared/aiRouter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -36,10 +44,21 @@ const LANGUAGE_MAP: Record<string, { name: string; script: string; rtl?: boolean
 };
 
 interface GenerateRequest {
-  mode?: 'generate' | 'translate' | 'parse_raw' | 'podcast';
+  mode?:
+    | 'generate'
+    | 'translate'
+    | 'parse_raw'
+    | 'podcast'
+    | 'vision_extract'
+    | 'recommend_hashtags'
+    | 'get_provider_status'
+    | 'save_provider_key'
+    | 'list_groq_models'
+    | 'test_groq';
   opportunity?: Record<string, unknown>;
   sourceContent?: Record<string, unknown>;
   rawText?: string;
+  imageDataUrl?: string;
   customTranscript?: string;
   podcastFormat?: 'two_host' | 'solo';
   voiceA?: string;
@@ -48,6 +67,9 @@ interface GenerateRequest {
   targetLanguage?: string;
   writingStyle?: string;
   locationLabel?: string;
+  providerName?: 'groq' | 'gemini';
+  apiKey?: string;
+  modelToTest?: string;
 }
 
 interface PodcastTurn {
@@ -74,16 +96,6 @@ function normalizePodcastTurns(raw: string, isSolo = false): PodcastTurn[] {
   });
 }
 
-function parseJsonSafe(rawText: string): Record<string, unknown> {
-  const cleaned = rawText
-    .trim()
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```$/i, '')
-    .trim();
-  return JSON.parse(cleaned) as Record<string, unknown>;
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -100,9 +112,16 @@ Deno.serve(async (req) => {
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
+
+    const serviceClient = createClient(
+      supabaseUrl,
+      serviceRoleKey || supabaseAnonKey,
+    );
 
     const { data: userData, error: userError } = await supabase.auth.getUser();
     if (userError || !userData?.user) {
@@ -111,10 +130,7 @@ Deno.serve(async (req) => {
           error: 'UNAUTHORIZED',
           message: userError?.message ?? 'Invalid or expired user session. Please sign out and sign in again.',
         }),
-        {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        },
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
 
@@ -130,44 +146,245 @@ Deno.serve(async (req) => {
           error: 'ADMIN_ROLE_REQUIRED',
           message: 'Active admin profile required to call AI generation.',
         }),
-        {
-          status: 403,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        },
-      );
-    }
-
-    const geminiKey = (Deno.env.get('GEMINI_API_KEY') ?? '').trim();
-    if (!geminiKey) {
-      return new Response(
-        JSON.stringify({
-          error: 'AI_PROVIDER_NOT_CONFIGURED',
-          message: 'Server-side GEMINI_API_KEY is not configured in Supabase Secrets.',
-        }),
-        {
-          status: 503,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        },
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
 
     const body = (await req.json()) as GenerateRequest;
+    const mode = body.mode ?? 'generate';
+
+    // ------------------------------------------------------------------------
+    // Provider Configuration & Diagnostics Modes (Never exposes plaintext keys)
+    // ------------------------------------------------------------------------
+    if (mode === 'get_provider_status') {
+      const settings = await loadAiSettings(serviceClient);
+      const keys = await resolveProviderKeys(serviceClient);
+      return new Response(
+        JSON.stringify({
+          settings,
+          keys: {
+            groqConfigured: Boolean(keys.groqKey),
+            groqSource: keys.groqSource,
+            groqHint: keys.groqHint,
+            geminiConfigured: Boolean(keys.geminiKey),
+            geminiSource: keys.geminiSource,
+            geminiHint: keys.geminiHint,
+          },
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (mode === 'save_provider_key') {
+      if (!serviceRoleKey) {
+        return new Response(
+          JSON.stringify({
+            error: 'SERVICE_ROLE_MISSING',
+            message: 'SUPABASE_SERVICE_ROLE_KEY is required to encrypt provider keys server-side. Alternatively run npx supabase secrets set GROQ_API_KEY=...',
+          }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+      const providerName = body.providerName === 'gemini' ? 'gemini' : 'groq';
+      const secretKey = providerName === 'gemini' ? 'GEMINI_API_KEY' : 'GROQ_API_KEY';
+      const trimmed = (body.apiKey ?? '').trim();
+
+      if (!trimmed) {
+        await serviceClient
+          .from('server_provider_secrets')
+          .delete()
+          .eq('secret_key', secretKey);
+        return new Response(
+          JSON.stringify({ saved: true, cleared: true, secretKey }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const encryptedValue = await encryptSecret(trimmed);
+      const { error: upsertErr } = await serviceClient
+        .from('server_provider_secrets')
+        .upsert(
+          {
+            secret_key: secretKey,
+            encrypted_value: encryptedValue,
+            key_hint: maskSecret(trimmed),
+            provider: providerName,
+            updated_by: userData.user.id,
+          },
+          { onConflict: 'secret_key' },
+        );
+
+      if (upsertErr) {
+        return new Response(
+          JSON.stringify({ error: 'SAVE_KEY_FAILED', message: upsertErr.message }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          saved: true,
+          secretKey,
+          hint: maskSecret(trimmed),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (mode === 'list_groq_models') {
+      const keys = await resolveProviderKeys(serviceClient);
+      if (!keys.groqKey) {
+        return new Response(
+          JSON.stringify({
+            error: 'GROQ_NOT_CONFIGURED',
+            message: 'Enter a Groq API key in Groq Settings or set GROQ_API_KEY in Supabase Secrets.',
+          }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+      const models = await listGroqModels(keys.groqKey);
+      return new Response(
+        JSON.stringify({ models }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (mode === 'test_groq') {
+      const settings = await loadAiSettings(serviceClient);
+      const keys = await resolveProviderKeys(serviceClient);
+      if (!keys.groqKey) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'GROQ_NOT_CONFIGURED',
+            message: 'No Groq API key saved yet.',
+          }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const modelId = (body.modelToTest || settings.content_model || 'llama-3.3-70b-versatile').trim();
+      const pingRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${keys.groqKey}`,
+        },
+        body: JSON.stringify({
+          model: modelId,
+          messages: [{ role: 'user', content: 'Respond with JSON: {"ok":true}' }],
+          response_format: { type: 'json_object' },
+          max_completion_tokens: 32,
+          temperature: 0,
+        }),
+      });
+
+      const rateLimit: Record<string, string> = {};
+      for (const hdr of [
+        'x-ratelimit-limit-requests',
+        'x-ratelimit-remaining-requests',
+        'x-ratelimit-reset-requests',
+        'x-ratelimit-limit-tokens',
+        'x-ratelimit-remaining-tokens',
+      ]) {
+        const val = pingRes.headers.get(hdr);
+        if (val) rateLimit[hdr] = val;
+      }
+
+      if (!pingRes.ok) {
+        const errText = await pingRes.text();
+        await serviceClient
+          .from('ai_provider_settings')
+          .update({
+            last_tested_at: new Date().toISOString(),
+            last_test_status: `error_${pingRes.status}`,
+            last_error: errText.slice(0, 280),
+            last_rate_limit: rateLimit,
+          })
+          .eq('id', 'default');
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            status: pingRes.status,
+            model: modelId,
+            rateLimit,
+            message: `Groq HTTP ${pingRes.status}: ${errText.slice(0, 260)}`,
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const okPayload = await pingRes.json();
+      await serviceClient
+        .from('ai_provider_settings')
+        .update({
+          last_tested_at: new Date().toISOString(),
+          last_test_status: 'connected',
+          last_error: null,
+          last_rate_limit: rateLimit,
+        })
+        .eq('id', 'default');
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          model: okPayload?.model || modelId,
+          rateLimit,
+          testedAt: new Date().toISOString(),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
     const targetCode = body.targetLanguage || 'en';
     const targetMeta = LANGUAGE_MAP[targetCode] ?? { name: targetCode, script: 'Unicode' };
-    const mode = body.mode ?? 'generate';
     const writingStyle = body.writingStyle ?? 'professional';
     const locationLabel = body.locationLabel ?? 'India';
+    const settings = await loadAiSettings(serviceClient);
+    const keys = await resolveProviderKeys(serviceClient);
 
-    const configuredModel = (Deno.env.get('GEMINI_MODEL') ?? '').trim();
-    const candidateModels = Array.from(
-      new Set([
-        ...(configuredModel ? [configuredModel] : []),
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-      ]),
-    );
+    // ------------------------------------------------------------------------
+    // Mode: Vision Extract (Uploaded Poster / Photo / Notice Screenshot OCR)
+    // ------------------------------------------------------------------------
+    if (mode === 'vision_extract') {
+      if (!body.imageDataUrl) {
+        return new Response(
+          JSON.stringify({ error: 'IMAGE_REQUIRED', message: 'Provide imageDataUrl for vision extraction.' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+      const visionPrompt = `Inspect this uploaded notice, brochure, or poster image carefully.
+STRICT FACTUAL RULES:
+1. Extract ONLY visible, factual information from the image. NEVER invent missing deadlines, phone numbers, fees, eligibility, or URLs — use "" for anything absent.
+2. Preserve official organisation names, URLs, phone numbers, email addresses, and dates verbatim.
+3. Return STRICT JSON with exact keys:
+   extractedText (clean transcription of all readable text in original script),
+   title, organisationName, category (one of "government_scheme"|"internship_apprenticeship"|"job_recruitment"|"free_course_training"|"skill_development"|"scholarship_education"|"youth_programme_event"|"career_guidance"|"public_awareness"), description, sourceUrl, applicationUrl, eligibility, qualification, ageLimit, fees, importantDates, applicationDeadline ("YYYY-MM-DD" or ""), benefits, requiredDocuments, contactPerson, contactMobile, contactEmail, locationScope ("all_india"|"state"|"district"|"city"), selectedStateCode, locationDetails, tags (array of 5-8 SEO keyword tags without #).`;
 
+      const aiRes = await runStructuredAiTask({
+        serviceClient,
+        purpose: 'vision',
+        prompt: visionPrompt,
+        imageDataUrl: body.imageDataUrl,
+        temperature: 0.15,
+        settings,
+        keys,
+      });
+
+      return new Response(
+        JSON.stringify({
+          provider: aiRes.provider,
+          usedFallback: aiRes.usedFallback,
+          rateLimit: aiRes.rateLimit,
+          data: aiRes.parsedJson ?? parseJsonSafe(aiRes.rawText),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // Mode: Podcast Script (Groq/Gemini) + Speech Audio (Gemini TTS)
+    // ------------------------------------------------------------------------
     if (mode === 'podcast') {
       const isSolo = body.podcastFormat === 'solo';
       const voiceA = (body.voiceA || (isSolo ? 'Kore' : 'Puck')).trim();
@@ -208,57 +425,16 @@ Opportunity JSON:
 ${JSON.stringify(body.opportunity ?? {}, null, 2)}
 ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceContent, null, 2)}` : ''}`;
 
-        let scriptJson: Record<string, unknown> | null = null;
-        let lastErrStatus = 502;
-        let lastErrDetail = '';
-        let triedModel = candidateModels[0];
-
-        for (const modelName of candidateModels) {
-          triedModel = modelName;
-          const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': geminiKey,
-              },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: podcastPrompt }] }],
-                generationConfig: {
-                  responseMimeType: 'application/json',
-                  temperature: 0.4,
-                },
-              }),
-            },
-          );
-          if (res.ok) {
-            scriptJson = (await res.json()) as Record<string, unknown>;
-            scriptProvider = `gemini:${modelName}`;
-            break;
-          }
-          lastErrStatus = res.status;
-          lastErrDetail = await res.text();
-          if (res.status !== 404) break;
-        }
-
-        if (!scriptJson) {
-          return new Response(
-            JSON.stringify({
-              error: lastErrStatus === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
-              message: `Gemini Podcast Script HTTP ${lastErrStatus} (${triedModel}): ${lastErrDetail.slice(0, 280)}`,
-            }),
-            {
-              status: lastErrStatus === 429 ? 429 : 502,
-              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-            },
-          );
-        }
-
-        const cands = scriptJson.candidates as Array<{
-          content?: { parts?: Array<{ text?: string }> };
-        }> | undefined;
-        const parsedScript = parseJsonSafe(cands?.[0]?.content?.parts?.[0]?.text ?? '{}');
+        const scriptRes = await runStructuredAiTask({
+          serviceClient,
+          purpose: 'content',
+          prompt: podcastPrompt,
+          temperature: 0.35,
+          settings,
+          keys,
+        });
+        scriptProvider = scriptRes.provider;
+        const parsedScript = scriptRes.parsedJson ?? parseJsonSafe(scriptRes.rawText);
         if (typeof parsedScript.title === 'string' && parsedScript.title.trim()) {
           podcastTitle = parsedScript.title.trim();
         }
@@ -288,92 +464,76 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
           : turns.map((t) => `${t.speaker}: ${t.text}`).join('\n');
       }
 
-      // Synthesize solo or 2-speaker podcast audio via Gemini TTS
-      const ttsModels = [
-        'gemini-2.5-flash-preview-tts',
-        'gemini-2.5-flash-tts',
-        'gemini-3.8-flash-tts',
-      ];
+      // Synthesize speech via Gemini TTS when GEMINI_API_KEY is available
+      const geminiKey = keys.geminiKey;
       let audioBase64: string | null = null;
       let audioMimeType = 'audio/L16;codec=pcm;rate=24000';
       let sampleRate = 24000;
       let ttsUsedModel: string | null = null;
-      let audioWarning: string | null = null;
+      let audioWarning: string | null = geminiKey
+        ? null
+        : 'GEMINI_API_KEY is not configured for AI speech synthesis. Transcript is ready for browser voiceover or manual mic recording.';
 
-      const speechConfig = isSolo
-        ? {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: voiceA },
-            },
-          }
-        : {
-            multiSpeakerVoiceConfig: {
-              speakerVoiceConfigs: [
-                {
-                  speaker: 'Arjun',
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } },
-                },
-                {
-                  speaker: 'Divya',
-                  voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } },
-                },
-              ],
-            },
-          };
-
-      const ttsPromptText = isSolo
-        ? `Read aloud this warm, clear, engaging solo podcast episode in ${targetMeta.name}:\n\n${transcript}`
-        : `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`;
-
-      for (const ttsModel of ttsModels) {
-        const ttsRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': geminiKey,
-            },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [{ text: ttsPromptText }],
-                },
-              ],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig,
+      if (geminiKey) {
+        const ttsModels = [
+          'gemini-2.5-flash-preview-tts',
+          'gemini-2.5-flash-tts',
+          'gemini-3.8-flash-tts',
+        ];
+        const speechConfig = isSolo
+          ? { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } } }
+          : {
+              multiSpeakerVoiceConfig: {
+                speakerVoiceConfigs: [
+                  { speaker: 'Arjun', voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } } },
+                  { speaker: 'Divya', voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceB } } },
+                ],
               },
-            }),
-          },
-        );
+            };
 
-        if (ttsRes.ok) {
-          const ttsJson = (await ttsRes.json()) as {
-            candidates?: Array<{
-              content?: {
-                parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
-              };
-            }>;
-          };
-          const audioPart = ttsJson.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-          if (audioPart?.inlineData?.data) {
-            audioBase64 = audioPart.inlineData.data;
-            audioMimeType = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-            const rateMatch = audioMimeType.match(/rate=(\d+)/i);
-            if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
-            ttsUsedModel = ttsModel;
-            audioWarning = null;
+        const ttsPromptText = isSolo
+          ? `Read aloud this warm, clear, engaging solo podcast episode in ${targetMeta.name}:\n\n${transcript}`
+          : `TTS the following conversation between Arjun and Divya in ${targetMeta.name} cleanly and warmly:\n\n${transcript}`;
+
+        for (const ttsModel of ttsModels) {
+          const ttsRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': geminiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: ttsPromptText }] }],
+                generationConfig: { responseModalities: ['AUDIO'], speechConfig },
+              }),
+            },
+          );
+
+          if (ttsRes.ok) {
+            const ttsJson = (await ttsRes.json()) as {
+              candidates?: Array<{
+                content?: { parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> };
+              }>;
+            };
+            const audioPart = ttsJson.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+            if (audioPart?.inlineData?.data) {
+              audioBase64 = audioPart.inlineData.data;
+              audioMimeType = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+              const rateMatch = audioMimeType.match(/rate=(\d+)/i);
+              if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
+              ttsUsedModel = ttsModel;
+              audioWarning = null;
+              break;
+            }
+            audioWarning = `${ttsModel} returned no inline audio data.`;
             break;
           }
-          audioWarning = `${ttsModel} returned no inline audio data.`;
-          break;
+          const errBody = await ttsRes.text();
+          audioWarning = `Gemini TTS HTTP ${ttsRes.status} (${ttsModel}): ${errBody.slice(0, 220)}`;
+          if (ttsRes.status !== 404) break;
         }
-
-        const errBody = await ttsRes.text();
-        audioWarning = `Gemini TTS HTTP ${ttsRes.status} (${ttsModel}): ${errBody.slice(0, 220)}`;
-        if (ttsRes.status !== 404) break;
       }
 
       return new Response(
@@ -395,6 +555,42 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
       );
     }
 
+    // ------------------------------------------------------------------------
+    // Mode: Recommend Hashtags (Clearly separated from verified live trends)
+    // ------------------------------------------------------------------------
+    if (mode === 'recommend_hashtags') {
+      const hashPrompt = `Generate relevant Indian public-opportunity hashtags for "${locationLabel}" in ${targetMeta.name} (${targetMeta.script}).
+STRICT RULES:
+1. Never invent popularity numbers or search volume.
+2. Score strictly by topical relevance (50-98).
+3. Return STRICT JSON with key "hashtags" as an array of 10 objects:
+   { "tag": "#Tag", "groupType": "relevant" | "regional" | "ai_suggested", "platform": "all" | "instagram" | "facebook" | "youtube", "relevanceScore": number, "reason": string }.
+Opportunity:
+${JSON.stringify(body.opportunity ?? {}, null, 2)}`;
+
+      const res = await runStructuredAiTask({
+        serviceClient,
+        purpose: 'content',
+        prompt: hashPrompt,
+        temperature: 0.3,
+        settings,
+        keys,
+      });
+
+      return new Response(
+        JSON.stringify({
+          provider: res.provider,
+          usedFallback: res.usedFallback,
+          rateLimit: res.rateLimit,
+          data: res.parsedJson ?? parseJsonSafe(res.rawText),
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // Modes: generate | translate | parse_raw
+    // ------------------------------------------------------------------------
     const sharedRules = `STRICT FACTUAL & MULTILINGUAL RULES:
 1. NEVER invent missing dates, fees, eligibility, phone numbers, URLs, or benefits. Do NOT write placeholder text such as "Not mentioned", "Not specified", "Verify on official notification", or "அதிகாரப்பூர்வ அறிவிப்பில் சரிபார்க்கவும்" — if a field is empty or not provided, OMIT that line/mention completely and include only the facts that ARE present.
 2. PRESERVE verbatim: all URLs, email addresses, mobile numbers, dates, fees/amounts, official organisation names, and official scheme names. Do NOT translate URLs or distort official organisation/scheme names.
@@ -418,80 +614,29 @@ short_headline, detailed_post, instagram_caption, facebook_description, youtube_
    title, organisationName, category (one of "government_scheme"|"internship_apprenticeship"|"job_recruitment"|"free_course_training"|"skill_development"|"scholarship_education"|"youth_programme_event"|"career_guidance"|"public_awareness"), description (clean well-formatted full details & specifications in original language), sourceUrl, applicationUrl, eligibility, qualification, ageLimit, fees, importantDates, applicationDeadline ("YYYY-MM-DD" or ""), benefits, requiredDocuments, contactPerson, contactMobile, contactEmail, locationScope ("all_india"|"state"|"district"|"city"), selectedStateCode (e.g. "ALL", "IN-TN", "IN-DL", "IN-KL", "IN-KA", "IN-AP", "IN-TG", "IN-MH"), locationDetails, tags (array of 6-8 SEO-friendly keyword tags without leading #).
 
 RAW MESSAGE TO STRUCTURE:
-${body.rawText.slice(0, 6000)}`
+${body.rawText.slice(0, 8000)}`
         : mode === 'translate' && body.sourceContent
           ? `${sharedRules}\n\nTASK: Translate and naturally localize the following verified source content from "${body.sourceLanguage ?? 'en'}" into "${targetMeta.name}" while preserving every factual detail, URL, phone number, and date.\n\nOpportunity Reference:\n${JSON.stringify(body.opportunity ?? {}, null, 2)}\n\nSource Content JSON:\n${JSON.stringify(body.sourceContent, null, 2)}`
           : `${sharedRules}\n\nTASK: Convert the following verified opportunity record into platform-ready content in "${targetMeta.name}".\n\nOpportunity JSON:\n${JSON.stringify(body.opportunity ?? {}, null, 2)}`;
 
-    let lastStatus = 502;
-    let lastDetail = '';
-    let usedModel = candidateModels[0];
-    let resultJson: Record<string, unknown> | null = null;
-
-    for (const modelName of candidateModels) {
-      usedModel = modelName;
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiKey,
-          },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: promptText }] }],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              temperature: 0.25,
-            },
-          }),
-        },
-      );
-
-      if (response.ok) {
-        resultJson = (await response.json()) as Record<string, unknown>;
-        break;
-      }
-
-      lastStatus = response.status;
-      lastDetail = await response.text();
-      // Only try next model on 404 (model unavailable); stop immediately on 401/403/429
-      if (response.status !== 404) {
-        break;
-      }
-    }
-
-    if (!resultJson) {
-      return new Response(
-        JSON.stringify({
-          error: lastStatus === 429 ? 'GEMINI_QUOTA_EXCEEDED' : 'UPSTREAM_AI_ERROR',
-          upstreamStatus: lastStatus,
-          modelTried: usedModel,
-          message: `Gemini API HTTP ${lastStatus} (${usedModel}): ${lastDetail.slice(0, 300)}`,
-        }),
-        {
-          status: lastStatus === 429 ? 429 : 502,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        },
-      );
-    }
-
-    const candidates = resultJson.candidates as Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }> | undefined;
-    const rawText = candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
-    const parsed = parseJsonSafe(rawText);
+    const aiRes = await runStructuredAiTask({
+      serviceClient,
+      purpose: mode === 'translate' ? 'translation' : 'content',
+      prompt: promptText,
+      temperature: 0.25,
+      settings,
+      keys,
+    });
 
     return new Response(
       JSON.stringify({
-        provider: `gemini:${usedModel}`,
+        provider: aiRes.provider,
+        usedFallback: aiRes.usedFallback,
+        rateLimit: aiRes.rateLimit,
         targetLanguage: targetCode,
-        data: parsed,
+        data: aiRes.parsedJson ?? parseJsonSafe(aiRes.rawText),
       }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (err) {
     return new Response(
@@ -499,10 +644,7 @@ ${body.rawText.slice(0, 6000)}`
         error: 'EDGE_FUNCTION_EXCEPTION',
         message: err instanceof Error ? err.message : 'Unknown error',
       }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   }
 });

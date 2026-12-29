@@ -1,19 +1,25 @@
 import type {
+  AiProviderSettings,
   ApprovalRecord,
+  AutomationLog,
+  AutomationSettings,
   ContentVersion,
+  NotificationLog,
   Opportunity,
   PlatformPolicyRef,
   PolicyCheckRecord,
   PosterProject,
   PublishingJob,
   PublishingLog,
+  ResearchCandidate,
+  ResearchRun,
   SocialAccount,
   UsageStats,
   VideoProject,
 } from '../types/studio';
 
 const DB_NAME = 'aathi-connect-studio-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES = [
   'opportunities',
@@ -26,6 +32,10 @@ const STORES = [
   'video_projects',
   'platform_policies',
   'policy_checks',
+  'research_runs',
+  'research_candidates',
+  'automation_logs',
+  'notification_logs',
   'meta',
 ] as const;
 
@@ -148,6 +158,29 @@ export const offlineDb = {
   savePlatformPolicy: (item: PlatformPolicyRef) => putInStore('platform_policies', item),
   listPolicyChecks: () => getAllFromStore<PolicyCheckRecord>('policy_checks'),
   savePolicyCheck: (item: PolicyCheckRecord) => putInStore('policy_checks', item),
+
+  // Automation, Daily Discovery & Notifications
+  listResearchRuns: () => getAllFromStore<ResearchRun>('research_runs'),
+  saveResearchRun: (item: ResearchRun) => putInStore('research_runs', item),
+  listResearchCandidates: () => getAllFromStore<ResearchCandidate>('research_candidates'),
+  saveResearchCandidate: (item: ResearchCandidate) => putInStore('research_candidates', item),
+  listAutomationLogs: () => getAllFromStore<AutomationLog>('automation_logs'),
+  saveAutomationLog: (item: AutomationLog) => putInStore('automation_logs', item),
+  listNotificationLogs: () => getAllFromStore<NotificationLog>('notification_logs'),
+  saveNotificationLog: (item: NotificationLog) => putInStore('notification_logs', item),
+
+  async getAiProviderSettings(): Promise<AiProviderSettings | null> {
+    return getMeta<AiProviderSettings>('ai_provider_settings');
+  },
+  async saveAiProviderSettings(value: AiProviderSettings): Promise<void> {
+    await setMeta('ai_provider_settings', value);
+  },
+  async getAutomationSettings(): Promise<AutomationSettings | null> {
+    return getMeta<AutomationSettings>('automation_settings');
+  },
+  async saveAutomationSettings(value: AutomationSettings): Promise<void> {
+    await setMeta('automation_settings', value);
+  },
 
   // Usage Stats
   async getUsageStats(): Promise<UsageStats> {
