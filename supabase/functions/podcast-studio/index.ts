@@ -119,62 +119,185 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
+const TTS_SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+];
+
+const GEMINI_TTS_MODELS = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-flash-tts',
+  'gemini-2.5-pro-preview-tts',
+];
+
+function extractGeminiAudioResponse(json: unknown): {
+  pcm?: Uint8Array;
+  sampleRate: number;
+  reason?: string;
+} {
+  const payload = (json ?? {}) as {
+    promptFeedback?: { blockReason?: string; blockReasonMessage?: string };
+    candidates?: Array<{
+      finishReason?: string;
+      finishMessage?: string;
+      content?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> };
+    }>;
+  };
+  const cand = payload.candidates?.[0];
+  const parts = cand?.content?.parts ?? [];
+  const audioPart = parts.find((p) => Boolean(p.inlineData?.data));
+  if (audioPart?.inlineData?.data) {
+    const mime = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+    const m = mime.match(/rate=(\d+)/i);
+    const sampleRate = m ? Number(m[1]) || 24000 : 24000;
+    return { pcm: base64ToUint8Array(audioPart.inlineData.data), sampleRate };
+  }
+  const textSnip = parts.map((p) => p.text ?? '').join(' ').trim().slice(0, 120);
+  const blockReason = payload.promptFeedback?.blockReason;
+  const finishReason = cand?.finishReason;
+  const detail = [
+    blockReason ? `blockReason=${blockReason}` : '',
+    finishReason ? `finishReason=${finishReason}` : '',
+    cand?.finishMessage ? cand.finishMessage.slice(0, 120) : '',
+    textSnip ? `textOnly=${textSnip}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return {
+    sampleRate: 24000,
+    reason: detail || 'empty candidates/inlineData',
+  };
+}
+
+async function callGeminiTtsEndpoint(params: {
+  geminiKey: string;
+  speechConfig: Record<string, unknown>;
+  prompts: string[];
+}): Promise<{ pcm: Uint8Array; sampleRate: number; model: string }> {
+  let lastErr = 'Gemini TTS unavailable';
+  for (const model of GEMINI_TTS_MODELS) {
+    for (let attempt = 0; attempt < params.prompts.length; attempt += 1) {
+      const promptText = params.prompts[attempt];
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': params.geminiKey,
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: promptText }] }],
+            safetySettings: TTS_SAFETY_SETTINGS,
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: params.speechConfig,
+            },
+          }),
+        },
+      );
+
+      if (res.ok) {
+        const json = await res.json();
+        const extracted = extractGeminiAudioResponse(json);
+        if (extracted.pcm && extracted.pcm.byteLength > 0) {
+          return { pcm: extracted.pcm, sampleRate: extracted.sampleRate, model };
+        }
+        lastErr = `${model} returned empty audio payload (${extracted.reason})`;
+        // Retry with next prompt strategy on same model, then continue to fallback models
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+
+      const errTxt = await res.text();
+      lastErr = `Gemini TTS HTTP ${res.status} (${model}): ${errTxt.slice(0, 220)}`;
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      // On 404 or unsupported payload for this prompt variant, stop trying prompts on this model & try next model
+      break;
+    }
+  }
+  throw new Error(lastErr);
+}
+
 async function synthesizeGeminiSingleTurn(params: {
   geminiKey: string;
   voiceName: string;
   text: string;
   langName: string;
-  styleNote: string;
 }): Promise<{ pcm: Uint8Array; sampleRate: number; model: string }> {
-  const ttsModels = ['gemini-2.5-flash-preview-tts', 'gemini-2.5-flash-tts'];
-  const prompt = `Audio Style Direction: Speak naturally as a warm, engaging Indian podcast presenter in ${params.langName}. ${params.styleNote}. Keep conversational intonation and natural pacing; never sound robotic or spell punctuation.\n\n${params.text}`;
+  // Primary prompt uses clean verbatim spoken text so preview TTS never confuses style headers with chat text.
+  const cleanText = params.text.trim();
+  const prompts = [
+    cleanText,
+    `Read aloud warmly in ${params.langName}: ${cleanText}`,
+  ];
+  return callGeminiTtsEndpoint({
+    geminiKey: params.geminiKey,
+    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: params.voiceName } } },
+    prompts,
+  });
+}
 
-  let lastErr = 'Gemini TTS unavailable';
-  for (const model of ttsModels) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': params.geminiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: params.voiceName } },
-            },
+async function synthesizeGeminiMultiSpeaker(params: {
+  geminiKey: string;
+  speaker1Alias: string;
+  speaker1Voice: string;
+  speaker2Alias: string;
+  speaker2Voice: string;
+  dialogueScript: string;
+}): Promise<{ pcm: Uint8Array; sampleRate: number; model: string }> {
+  const cleanDialogue = params.dialogueScript.trim();
+  const prompts = [
+    cleanDialogue,
+    `TTS the following conversation between ${params.speaker1Alias} and ${params.speaker2Alias}:\n${cleanDialogue}`,
+  ];
+  return callGeminiTtsEndpoint({
+    geminiKey: params.geminiKey,
+    speechConfig: {
+      multiSpeakerVoiceConfig: {
+        speakerVoiceConfigs: [
+          {
+            speaker: params.speaker1Alias,
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: params.speaker1Voice } },
           },
-        }),
+          {
+            speaker: params.speaker2Alias,
+            voiceConfig: { prebuiltVoiceConfig: { voiceName: params.speaker2Voice } },
+          },
+        ],
       },
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> };
-        }>;
-      };
-      const part = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-      if (part?.inlineData?.data) {
-        const mime = part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-        const m = mime.match(/rate=(\d+)/i);
-        const sampleRate = m ? Number(m[1]) || 24000 : 24000;
-        return {
-          pcm: base64ToUint8Array(part.inlineData.data),
-          sampleRate,
-          model,
-        };
-      }
-      lastErr = `${model} returned empty audio payload`;
-      break;
-    }
-    const errTxt = await res.text();
-    lastErr = `Gemini TTS HTTP ${res.status} (${model}): ${errTxt.slice(0, 200)}`;
-    if (res.status !== 404) break;
-  }
-  throw new Error(lastErr);
+    },
+    prompts,
+  });
+}
+
+function distributeProportionalTimings(
+  cleanedTurns: Array<{ turnIndex: number; speakerName: string; text: string }>,
+  totalDurationMs: number,
+): Array<{ turnIndex: number; speakerName: string; startMs: number; endMs: number }> {
+  const weights = cleanedTurns.map((t) => Math.max(12, t.text.length));
+  const totalWeight = weights.reduce((acc, w) => acc + w, 0) || 1;
+  let cursor = 0;
+  return cleanedTurns.map((t, i) => {
+    const startMs = cursor;
+    const isLast = i === cleanedTurns.length - 1;
+    const slice = isLast
+      ? Math.max(300, totalDurationMs - cursor)
+      : Math.round((weights[i] / totalWeight) * totalDurationMs);
+    const endMs = Math.min(totalDurationMs, startMs + slice);
+    cursor = endMs;
+    return {
+      turnIndex: t.turnIndex,
+      speakerName: t.speakerName,
+      startMs,
+      endMs,
+    };
+  });
 }
 
 async function synthesizeGoogleCloudSingleTurn(params: {
@@ -601,48 +724,126 @@ ${JSON.stringify(body.script ?? {}, null, 2)}`;
         );
       }
 
+      const cleanedTurns = turns
+        .map((turn, idx) => ({
+          turnIndex: idx,
+          speakerName: turn.speakerName,
+          voiceGender: turn.voiceGender,
+          voiceId:
+            turn.voiceId ||
+            (turn.voiceGender === 'male'
+              ? body.presenter1Voice || 'Puck'
+              : body.presenter2Voice || 'Kore'),
+          text: cleanSpokenText(turn.text, langCode, body.pronunciationMap),
+        }))
+        .filter((t) => t.text.length > 0);
+
+      if (cleanedTurns.length === 0) {
+        return new Response(
+          JSON.stringify({
+            error: 'NO_SPOKEN_TEXT',
+            message: 'All dialogue lines became empty after removing raw URLs and symbols. Add natural spoken sentences first.',
+          }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        );
+      }
+
       const sampleRate = 24000;
       const bytesPerMs = (sampleRate * 2) / 1000; // 16-bit mono PCM = 48 bytes per ms
       const pauseBytes = Math.round(pauseMs * bytesPerMs);
       const silenceChunk = new Uint8Array(pauseBytes - (pauseBytes % 2));
+
+      // Fast, quota-safe Gemini path: 1-call single/multi-speaker synthesis with automatic chunked fallback
+      if (requestedTts !== 'google_cloud_tts') {
+        const distinctVoices = Array.from(new Set(cleanedTurns.map((t) => t.voiceId)));
+        try {
+          if (distinctVoices.length === 1) {
+            const combinedText = cleanedTurns.map((t) => t.text).join('\n\n');
+            if (combinedText.length <= 3200) {
+              const singleCall = await synthesizeGeminiSingleTurn({
+                geminiKey: keys.geminiKey,
+                voiceName: distinctVoices[0],
+                text: combinedText,
+                langName: langMeta.name,
+              });
+              const totalDurationMs = Math.round(
+                singleCall.pcm.byteLength / ((singleCall.sampleRate * 2) / 1000),
+              );
+              return new Response(
+                JSON.stringify({
+                  provider: `gemini_tts:${singleCall.model}`,
+                  sampleRate: singleCall.sampleRate,
+                  totalDurationMs,
+                  audioBase64: uint8ArrayToBase64(singleCall.pcm),
+                  audioMimeType: `audio/L16;codec=pcm;rate=${singleCall.sampleRate}`,
+                  segmentTimingsMs: distributeProportionalTimings(cleanedTurns, totalDurationMs),
+                }),
+                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+              );
+            }
+          } else if (distinctVoices.length === 2) {
+            const v1 = body.presenter1Voice || distinctVoices[0] || 'Puck';
+            const v2 = body.presenter2Voice || distinctVoices.find((v) => v !== v1) || 'Kore';
+            const s1Alias = 'Arjun';
+            const s2Alias = 'Divya';
+            const dialogueScript = cleanedTurns
+              .map((t) => {
+                const alias = t.voiceId === v1 || t.voiceGender === 'male' ? s1Alias : s2Alias;
+                return `${alias}: ${t.text}`;
+              })
+              .join('\n\n');
+            if (dialogueScript.length <= 3600) {
+              const multiCall = await synthesizeGeminiMultiSpeaker({
+                geminiKey: keys.geminiKey,
+                speaker1Alias: s1Alias,
+                speaker1Voice: v1,
+                speaker2Alias: s2Alias,
+                speaker2Voice: v2,
+                dialogueScript,
+              });
+              const totalDurationMs = Math.round(
+                multiCall.pcm.byteLength / ((multiCall.sampleRate * 2) / 1000),
+              );
+              return new Response(
+                JSON.stringify({
+                  provider: `gemini_tts:${multiCall.model}:multispeaker`,
+                  sampleRate: multiCall.sampleRate,
+                  totalDurationMs,
+                  audioBase64: uint8ArrayToBase64(multiCall.pcm),
+                  audioMimeType: `audio/L16;codec=pcm;rate=${multiCall.sampleRate}`,
+                  segmentTimingsMs: distributeProportionalTimings(cleanedTurns, totalDurationMs),
+                }),
+                { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+              );
+            }
+          }
+        } catch {
+          // Fall through seamlessly to turn-by-turn synthesis below
+        }
+      }
 
       const pcmParts: Uint8Array[] = [];
       const segmentTimingsMs: Array<{ turnIndex: number; speakerName: string; startMs: number; endMs: number }> = [];
       let cursorMs = 0;
       let usedModel = 'gemini-tts';
 
-      for (let i = 0; i < turns.length; i += 1) {
-        const turn = turns[i];
-        const spoken = cleanSpokenText(turn.text, langCode, body.pronunciationMap);
-        if (!spoken) continue;
-
-        const chosenVoice =
-          turn.voiceId ||
-          (turn.voiceGender === 'male'
-            ? body.presenter1Voice || 'Puck'
-            : body.presenter2Voice || 'Kore');
-
-        const styleNote =
-          turn.voiceGender === 'male'
-            ? 'Warm, approachable male Indian presenter asking practical questions or greeting audience'
-            : 'Clear, expressive, knowledgeable female Indian host explaining helpful details warmly';
-
+      for (let i = 0; i < cleanedTurns.length; i += 1) {
+        const turn = cleanedTurns[i];
         const seg =
           requestedTts === 'google_cloud_tts'
             ? await synthesizeGoogleCloudSingleTurn({
                 apiKey: googleCloudTtsKey,
                 languageCodeBcp47: langMeta.googleCode || 'en-IN',
                 voiceGender: turn.voiceGender || 'female',
-                text: spoken,
+                text: turn.text,
                 speakingRate: body.voiceSpeed,
                 pitch: body.voicePitch,
               })
             : await synthesizeGeminiSingleTurn({
                 geminiKey: keys.geminiKey,
-                voiceName: chosenVoice,
-                text: spoken,
+                voiceName: turn.voiceId,
+                text: turn.text,
                 langName: langMeta.name,
-                styleNote,
               });
         usedModel = seg.model;
 
@@ -650,7 +851,7 @@ ${JSON.stringify(body.script ?? {}, null, 2)}`;
         const startMs = cursorMs;
         const endMs = cursorMs + segDurationMs;
         segmentTimingsMs.push({
-          turnIndex: i,
+          turnIndex: turn.turnIndex,
           speakerName: turn.speakerName,
           startMs,
           endMs,
@@ -658,9 +859,14 @@ ${JSON.stringify(body.script ?? {}, null, 2)}`;
         pcmParts.push(seg.pcm);
         cursorMs = endMs;
 
-        if (i < turns.length - 1 && silenceChunk.byteLength > 0) {
-          pcmParts.push(silenceChunk);
-          cursorMs += Math.round(silenceChunk.byteLength / bytesPerMs);
+        if (i < cleanedTurns.length - 1) {
+          if (silenceChunk.byteLength > 0) {
+            pcmParts.push(silenceChunk);
+            cursorMs += Math.round(silenceChunk.byteLength / bytesPerMs);
+          }
+          if (requestedTts !== 'google_cloud_tts') {
+            await new Promise((r) => setTimeout(r, 140));
+          }
         }
       }
 

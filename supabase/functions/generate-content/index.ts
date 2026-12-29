@@ -773,7 +773,7 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
         const ttsModels = [
           'gemini-2.5-flash-preview-tts',
           'gemini-2.5-flash-tts',
-          'gemini-3.8-flash-tts',
+          'gemini-2.5-pro-preview-tts',
         ];
         const speechConfig = isSolo
           ? { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceA } } }
@@ -786,48 +786,79 @@ ${body.sourceContent ? `\nReference Content:\n${JSON.stringify(body.sourceConten
               },
             };
 
-        const ttsPromptText = isSolo
-          ? `Audio Style Direction: Speak as an authentic, warm, confident, friendly Indian radio host / YouTube educator in ${targetMeta.name} talking naturally to a friend. Use expressive human intonation, natural breath pauses between sentences, gentle enthusiasm for helpful details, and ZERO robotic monotone. Read ONLY the spoken lines naturally:\n\n${transcript}`
-          : `Audio Style Direction: Perform a lively, authentic, conversational Indian podcast dialogue between Arjun and Divya in ${targetMeta.name}. Both hosts sound warm, approachable, and natural like real FM radio presenters — expressive pacing, conversational rhythm, zero monotone or robotic stiffness. Read ONLY the dialogue:\n\n${transcript}`;
+        const ttsSafetySettings = [
+          { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+          { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
+        ];
 
-        for (const ttsModel of ttsModels) {
-          const ttsRes = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': geminiKey,
+        // Primary prompt passes verbatim clean transcript so preview TTS never emits text-only/OTHER responses;
+        // second prompt uses light language direction only as fallback.
+        const ttsPrompts = [
+          transcript.trim(),
+          isSolo
+            ? `Read aloud warmly in ${targetMeta.name}:\n\n${transcript.trim()}`
+            : `TTS the following conversation between Arjun and Divya in ${targetMeta.name}:\n\n${transcript.trim()}`,
+        ];
+
+        outerTts: for (const ttsModel of ttsModels) {
+          for (const ttsPromptText of ttsPrompts) {
+            const ttsRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': geminiKey,
+                },
+                body: JSON.stringify({
+                  contents: [{ role: 'user', parts: [{ text: ttsPromptText }] }],
+                  safetySettings: ttsSafetySettings,
+                  generationConfig: { responseModalities: ['AUDIO'], speechConfig },
+                }),
               },
-              body: JSON.stringify({
-                contents: [{ role: 'user', parts: [{ text: ttsPromptText }] }],
-                generationConfig: { responseModalities: ['AUDIO'], speechConfig },
-              }),
-            },
-          );
+            );
 
-          if (ttsRes.ok) {
-            const ttsJson = (await ttsRes.json()) as {
-              candidates?: Array<{
-                content?: { parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> };
-              }>;
-            };
-            const audioPart = ttsJson.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-            if (audioPart?.inlineData?.data) {
-              audioBase64 = audioPart.inlineData.data;
-              audioMimeType = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-              const rateMatch = audioMimeType.match(/rate=(\d+)/i);
-              if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
-              ttsUsedModel = ttsModel;
-              audioWarning = null;
-              break;
+            if (ttsRes.ok) {
+              const ttsJson = (await ttsRes.json()) as {
+                promptFeedback?: { blockReason?: string };
+                candidates?: Array<{
+                  finishReason?: string;
+                  finishMessage?: string;
+                  content?: { parts?: Array<{ text?: string; inlineData?: { mimeType?: string; data?: string } }> };
+                }>;
+              };
+              const cand = ttsJson.candidates?.[0];
+              const audioPart = cand?.content?.parts?.find((p) => Boolean(p.inlineData?.data));
+              if (audioPart?.inlineData?.data) {
+                audioBase64 = audioPart.inlineData.data;
+                audioMimeType = audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
+                const rateMatch = audioMimeType.match(/rate=(\d+)/i);
+                if (rateMatch) sampleRate = Number(rateMatch[1]) || 24000;
+                ttsUsedModel = ttsModel;
+                audioWarning = null;
+                break outerTts;
+              }
+              const reason = [
+                ttsJson.promptFeedback?.blockReason ? `block=${ttsJson.promptFeedback.blockReason}` : '',
+                cand?.finishReason ? `finishReason=${cand.finishReason}` : '',
+                cand?.finishMessage ? cand.finishMessage.slice(0, 100) : '',
+              ]
+                .filter(Boolean)
+                .join(', ');
+              audioWarning = `${ttsModel} returned empty audio payload${reason ? ` (${reason})` : ''}.`;
+              await new Promise((r) => setTimeout(r, 250));
+              continue;
             }
-            audioWarning = `${ttsModel} returned no inline audio data.`;
+            const errBody = await ttsRes.text();
+            audioWarning = `Gemini TTS HTTP ${ttsRes.status} (${ttsModel}): ${errBody.slice(0, 220)}`;
+            if (ttsRes.status === 429) {
+              await new Promise((r) => setTimeout(r, 900));
+              continue;
+            }
             break;
           }
-          const errBody = await ttsRes.text();
-          audioWarning = `Gemini TTS HTTP ${ttsRes.status} (${ttsModel}): ${errBody.slice(0, 220)}`;
-          if (ttsRes.status !== 404) break;
         }
       }
 

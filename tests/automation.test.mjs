@@ -100,13 +100,20 @@ test('Cloud scheduler configs target 7:00 AM IST (01:30 UTC daily)', () => {
   assert.match(gha, /cron:\s*'30 1 \* \* \*'/);
 });
 
-test('Podcast speech sanitizer removes raw URLs, field labels, and repeated punctuation', () => {
+test('Podcast speech sanitizer and Gemini TTS fallback prevent empty audio & robotic reading', () => {
   const edgeCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/generate-content/index.ts'), 'utf8');
+  const podcastEdgeCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/podcast-studio/index.ts'), 'utf8');
   const videoCode = fs.readFileSync(path.join(ROOT, 'src/lib/videoStudio.ts'), 'utf8');
 
   assert.match(edgeCode, /function sanitizeSpokenSpeechLine/);
   assert.match(edgeCode, /the official link in the description/);
-  assert.match(edgeCode, /Audio Style Direction:/);
+  assert.match(edgeCode, /ttsSafetySettings/);
+  assert.match(edgeCode, /finishReason=/);
+
+  assert.match(podcastEdgeCode, /extractGeminiAudioResponse/);
+  assert.match(podcastEdgeCode, /synthesizeGeminiMultiSpeaker/);
+  assert.match(podcastEdgeCode, /TTS_SAFETY_SETTINGS/);
+  assert.match(podcastEdgeCode, /gemini-2\.5-flash-tts/);
 
   assert.match(videoCode, /export function sanitizeTextForSpeech/);
   assert.match(videoCode, /formatIsoDateForSpeech/);
