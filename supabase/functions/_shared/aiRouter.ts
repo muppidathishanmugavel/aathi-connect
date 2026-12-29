@@ -93,14 +93,14 @@ export async function resolveProviderKeys(
     .in('secret_key', ['GROQ_API_KEY', 'GEMINI_API_KEY']);
 
   for (const row of rows ?? []) {
-    if (row.secret_key === 'GROQ_API_KEY' && !envGroq) {
+    if (row.secret_key === 'GROQ_API_KEY') {
       try {
         dbGroq = (await decryptSecret(row.encrypted_value)).trim();
       } catch {
         dbGroq = '';
       }
     }
-    if (row.secret_key === 'GEMINI_API_KEY' && !envGemini) {
+    if (row.secret_key === 'GEMINI_API_KEY') {
       try {
         dbGemini = (await decryptSecret(row.encrypted_value)).trim();
       } catch {
@@ -109,15 +109,16 @@ export async function resolveProviderKeys(
     }
   }
 
-  const groqKey = envGroq || dbGroq;
-  const geminiKey = envGemini || dbGemini;
+  // Encrypted DB override saved from Settings UI takes precedence over static env secrets
+  const groqKey = dbGroq || envGroq;
+  const geminiKey = dbGemini || envGemini;
 
   return {
     groqKey,
-    groqSource: envGroq ? 'env' : dbGroq ? 'encrypted_db' : 'none',
+    groqSource: dbGroq ? 'encrypted_db' : envGroq ? 'env' : 'none',
     groqHint: groqKey ? maskSecret(groqKey) : '',
     geminiKey,
-    geminiSource: envGemini ? 'env' : dbGemini ? 'encrypted_db' : 'none',
+    geminiSource: dbGemini ? 'encrypted_db' : envGemini ? 'env' : 'none',
     geminiHint: geminiKey ? maskSecret(geminiKey) : '',
   };
 }

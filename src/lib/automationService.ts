@@ -93,6 +93,27 @@ function mapAutomationSettingsFromRow(r: Record<string, unknown>): AutomationSet
   };
 }
 
+async function extractEdgeError(error: unknown): Promise<string> {
+  if (!error || typeof error !== 'object') return 'Edge Function request failed';
+  const errObj = error as { message?: string; context?: Response };
+  if (errObj.context && typeof errObj.context.text === 'function') {
+    try {
+      const raw = await errObj.context.clone().text();
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { message?: string; error?: string };
+          return parsed.message || parsed.error || raw;
+        } catch {
+          return raw;
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return errObj.message || 'Edge Function request failed';
+}
+
 export const automationService = {
   async loadAutomationBundle(mode: AuthMode): Promise<{
     aiSettings: AiProviderSettings;
@@ -331,7 +352,7 @@ export const automationService = {
     const { data, error } = await supabase.functions.invoke('generate-content', {
       body: { mode: 'save_provider_key', providerName, apiKey },
     });
-    if (error) return { saved: false, error: error.message };
+    if (error) return { saved: false, error: await extractEdgeError(error) };
     return (data ?? { saved: false }) as { saved: boolean; hint?: string; cleared?: boolean };
   },
 
@@ -340,7 +361,7 @@ export const automationService = {
     const { data, error } = await supabase.functions.invoke('generate-content', {
       body: { mode: 'list_groq_models' },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(await extractEdgeError(error));
     if (data?.error) throw new Error(data.message || data.error);
     return (data?.models ?? []) as GroqModelInfo[];
   },
@@ -357,7 +378,7 @@ export const automationService = {
     const { data, error } = await supabase.functions.invoke('generate-content', {
       body: { mode: 'test_groq', modelToTest },
     });
-    if (error) return { ok: false, message: error.message };
+    if (error) return { ok: false, message: await extractEdgeError(error) };
     return data as { ok: boolean; model?: string; rateLimit?: Record<string, string>; message?: string };
   },
 
@@ -368,7 +389,7 @@ export const automationService = {
     const { data, error } = await supabase.functions.invoke('daily-discovery', {
       body: { triggerType: 'manual', force },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(await extractEdgeError(error));
     if (data?.error) throw new Error(data.message || data.error);
     return (data ?? {}) as Record<string, unknown>;
   },
@@ -383,7 +404,7 @@ export const automationService = {
     const { data, error } = await supabase.functions.invoke('generate-content', {
       body: { mode: 'vision_extract', imageDataUrl },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(await extractEdgeError(error));
     if (data?.error) throw new Error(data.message || data.error);
     return data as { provider: string; data: Record<string, unknown> };
   },
